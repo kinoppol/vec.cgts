@@ -1089,4 +1089,152 @@ function BackupPage({ currentUser, onChanged }) {
   );
 }
 
-Object.assign(window, { RoleLabelsPage, SystemSettingsPage, TestDataPage, BackupPage });
+/* ---------------- ส่งออกข้อมูลเพื่อย้ายเครื่องเซิร์ฟเวอร์ (admin) ---------------- */
+const mxSize = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB'
+  : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B';
+
+function MigrateExportPage() {
+  const [info, setInfo]     = React.useState(null);
+  const [err, setErr]       = React.useState('');
+  const [pw, setPw]         = React.useState('');
+  const [withKey, setWithKey] = React.useState(true);
+  const [stage, setStage]   = React.useState('idle');   // idle | auth | preparing | downloading
+  const [msg, setMsg]       = React.useState('');
+  const [secs, setSecs]     = React.useState(0);
+  const frameRef = React.useRef(null);
+
+  const load = () => apiFetch('/api/migrate_export.php').then(setInfo).catch(e => setErr(e.message));
+  React.useEffect(() => { load(); }, []);
+
+  /* เตรียมไฟล์อยู่ (dump ฐานข้อมูล) → รอ cookie mx_dl จากเซิร์ฟเวอร์ = เริ่มส่งไฟล์แล้ว */
+  React.useEffect(() => {
+    if (stage !== 'preparing') return;
+    const t0 = Date.now(); setSecs(0);
+    const iv = setInterval(() => {
+      setSecs(Math.floor((Date.now() - t0) / 1000));
+      if (/(?:^|;\s*)mx_dl=/.test(document.cookie)) {
+        document.cookie = 'mx_dl=; Max-Age=0; path=/';
+        setStage('downloading'); load();
+      }
+      /* iframe ได้หน้า JSON กลับมา = เกิดข้อผิดพลาด */
+      try {
+        const d = frameRef.current && frameRef.current.contentDocument;
+        const txt = d && d.body && d.body.innerText;
+        if (txt && txt.trim().startsWith('{')) {
+          const j = JSON.parse(txt); setErr(j.error || 'ส่งออกไม่สำเร็จ'); setStage('idle');
+          d.body.innerHTML = '';
+        }
+      } catch (e) {}
+    }, 400);
+    return () => clearInterval(iv);
+  }, [stage]);
+
+  const start = async () => {
+    setErr(''); setMsg('');
+    if (!pw) { setErr('กรุณากรอกรหัสผ่าน admin เพื่อยืนยัน'); return; }
+    setStage('auth');
+    try {
+      const r = await apiFetch('/api/migrate_export.php', { method: 'POST', body: JSON.stringify({ password: pw, include_key: withKey }) });
+      setPw('');
+      document.cookie = 'mx_dl=; Max-Age=0; path=/';
+      setStage('preparing');
+      frameRef.current.src = (window.__APP_BASE__ || '') + '/api/migrate_export.php?token=' + encodeURIComponent(r.token);
+    } catch (e) { setErr(e.message); setStage('idle'); }
+  };
+
+  if (!info && !err) return <div className="card card-pad" style={{maxWidth:760}}><SkeletonRows rows={5}/></div>;
+  const total = info ? info.database.bytes + info.uploads.bytes : 0;
+  const busy = stage === 'auth' || stage === 'preparing';
+
+  return (
+    <div className="fade-in">
+      <PageHead title="ย้ายเครื่องเซิร์ฟเวอร์" sub="ส่งออกข้อมูลทั้งระบบเป็นไฟล์ .zip เพื่อนำไปติดตั้งบนเครื่องใหม่"/>
+      <iframe ref={frameRef} title="download" style={{display:'none'}}/>
+      <div className="card card-pad" style={{maxWidth:760}}>
+        <div className="vcenter" style={{gap:8,marginBottom:12}}>
+          <Icon name="send" style={{width:18,height:18,color:'var(--maroon)'}}/>
+          <h3 style={{fontSize:15,margin:0}}>ส่งออกข้อมูลเพื่อย้ายระบบ</h3>
+        </div>
+
+        {info && <table className="tbl" style={{marginBottom:12}}><tbody>
+          <tr><td className="muted" style={{width:200}}>ฐานข้อมูล</td>
+            <td className="tnum">{info.database.name} · {info.database.tables} ตาราง · ~{info.database.rows.toLocaleString()} แถว · {mxSize(info.database.bytes)}
+              <div className="tiny faint">{info.database.server}</div></td></tr>
+          <tr><td className="muted">ไฟล์อัปโหลด (uploads/)</td><td className="tnum">{info.uploads.files.toLocaleString()} ไฟล์ · {mxSize(info.uploads.bytes)}</td></tr>
+          <tr><td className="muted">คีย์เข้ารหัส</td><td>{info.has_key ? <code>config/ai_secret.key</code> : <span className="faint">ยังไม่มี (ยังไม่เคยตั้งค่า AI / ลายเซ็น)</span>}</td></tr>
+          <tr><td className="muted">ขนาดไฟล์โดยประมาณ</td><td className="tnum"><b>≤ {mxSize(total)}</b> <span className="tiny faint">(ฐานข้อมูลถูกบีบอัดใน zip)</span></td></tr>
+        </tbody></table>}
+
+        <div className="notice notice-warn" style={{marginBottom:12}}>
+          <Icon name="alert"/>
+          <div className="sm">ไฟล์นี้มี<b>ข้อมูลทั้งหมดของระบบ</b> — ข้อมูลส่วนบุคคล ไฟล์แนบ รหัสผ่านที่เข้ารหัสแล้ว และคีย์เข้ารหัส
+            เก็บไว้ในที่ปลอดภัยและลบทิ้งเมื่อย้ายเสร็จ (PDPA) · การส่งออกถูกบันทึกในบันทึกการใช้งาน</div>
+        </div>
+
+        {info && info.has_key && (
+          <label className="vcenter sm" style={{gap:8,marginBottom:12,cursor:'pointer'}}>
+            <input type="checkbox" checked={withKey} disabled={busy} onChange={e => setWithKey(e.target.checked)}/>
+            รวมคีย์เข้ารหัส (config/ai_secret.key) — จำเป็นเพื่อให้ API key ของผู้ช่วย AI และภาพลายเซ็นเดิมใช้งานได้บนเครื่องใหม่
+          </label>
+        )}
+
+        <div className="field" style={{maxWidth:360}}>
+          <label>ยืนยันรหัสผ่าน admin</label>
+          <input className="input" type="password" autoComplete="current-password" value={pw} disabled={busy}
+            onChange={e => setPw(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') start(); }}/>
+        </div>
+
+        {err && <div className="notice notice-err" style={{margin:'12px 0'}}><Icon name="alert"/><div>{err}</div></div>}
+
+        {(stage === 'preparing' || stage === 'downloading') && (
+          <div className={"mx-status" + (stage === 'downloading' ? ' mx-done' : '')}>
+            <span className="mx-box">
+              <Icon name={stage === 'downloading' ? 'download' : 'database'} style={{width:20,height:20}}/>
+            </span>
+            <div style={{flex:1,minWidth:0}}>
+              <b className="sm">{stage === 'preparing' ? 'กำลังเตรียมไฟล์ — ส่งออกฐานข้อมูล… (' + secs + ' วินาที)' : 'เริ่มดาวน์โหลดแล้ว'}</b>
+              <div className="tiny muted">{stage === 'preparing'
+                ? 'เมื่อเตรียมเสร็จ เบราว์เซอร์จะเริ่มดาวน์โหลดอัตโนมัติ — อย่าปิดหน้านี้'
+                : 'ดูความคืบหน้าในแถบดาวน์โหลดของเบราว์เซอร์ · ขนาดประมาณ ' + mxSize(total) + ' · เมื่อเสร็จให้ทำตาม README-ย้ายระบบ.txt ในไฟล์ zip'}</div>
+              {stage === 'preparing' && <div className="mx-bar"><i/></div>}
+            </div>
+            {stage === 'downloading' && <button className="btn btn-ghost btn-sm" onClick={() => setStage('idle')}>ปิด</button>}
+          </div>
+        )}
+
+        <div className="vcenter" style={{justifyContent:'flex-end',marginTop:12}}>
+          <button className="btn btn-primary" disabled={busy || !info} onClick={start}>
+            <Icon name="download" className={busy ? 'su-rotating' : ''} style={{width:15,height:15}}/>
+            {stage === 'auth' ? ' กำลังตรวจรหัสผ่าน…' : stage === 'preparing' ? ' กำลังเตรียมไฟล์…' : ' ส่งออกเป็น .zip'}
+          </button>
+        </div>
+
+        <details style={{marginTop:14}}>
+          <summary className="sm" style={{cursor:'pointer',fontWeight:600}}>ขั้นตอนติดตั้งบนเครื่องใหม่</summary>
+          <ol className="sm" style={{margin:'8px 0 0 18px',padding:0,lineHeight:1.8}}>
+            <li>ติดตั้ง PHP 8+, MariaDB 10+, git แล้ว <code>git clone</code> โค้ดของระบบ</li>
+            <li>เปิด <code>install.php</code> บนเครื่องใหม่ ตั้งค่าการเชื่อมต่อฐานข้อมูลให้เสร็จ</li>
+            <li>นำเข้าข้อมูล: <code>mysql -u &lt;user&gt; -p &lt;ชื่อฐานข้อมูล&gt; &lt; database.sql</code> (แทนที่ข้อมูลตัวอย่างทั้งหมด)</li>
+            <li>คัดลอก <code>uploads/</code> และ <code>config/ai_secret.key</code> ไปไว้ในโฟลเดอร์ระบบ</li>
+            <li>ให้บัญชีเว็บเป็นเจ้าของไฟล์ (<code>chown -R www-data:www-data …</code>) แล้วเข้าสู่ระบบด้วยบัญชีเดิม</li>
+          </ol>
+        </details>
+      </div>
+
+      {info && info.history.length > 0 && (
+        <div className="card card-pad" style={{maxWidth:760,marginTop:16}}>
+          <h3 style={{fontSize:15,margin:'0 0 10px'}}>ประวัติการส่งออก</h3>
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th style={{width:160}}>เวลา</th><th style={{width:150}}>ผู้ส่งออก</th><th>รายละเอียด</th></tr></thead>
+            <tbody>{info.history.map((h, i) => (
+              <tr key={i}><td className="tnum sm">{suDate(String(h.created_at).replace(' ', 'T'))}</td>
+                <td className="sm">{h.display_name || '—'}</td><td className="sm">{h.detail}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+Object.assign(window, { RoleLabelsPage, SystemSettingsPage, TestDataPage, BackupPage, MigrateExportPage });

@@ -541,6 +541,7 @@ const ADMIN_TAB_GROUPS = [
   ]},
   {key:"data",     ic:"shieldCheck", l:"ข้อมูลและความปลอดภัย", tabs:[
     {v:"backup",       ic:"download",    l:"สำรองข้อมูล"},
+    {v:"migrate",      ic:"send",        l:"ย้ายเครื่องเซิร์ฟเวอร์"},
     {v:"audit-log",    ic:"shieldCheck", l:"บันทึกการใช้งาน"},
     {v:"testdata",     ic:"alert",       l:"ข้อมูลทดสอบ"},
   ]},
@@ -1295,7 +1296,7 @@ function AdminApp({ user, setUser, go, theme, setTheme, onLogout }) {
     vault:"คลังสำนวน", reports:"รายงาน", users:"จัดการผู้ใช้", proposals:"ข้อเสนอรอพิจารณา",
     todos:"รายการที่ต้องทำ", sla:"ตั้งค่า SLA", roles:"ชื่อบทบาท",
     "officers-mgt":"จัดการบุคลากร", lookup:"รายการอ้างอิง", testdata:"จัดการข้อมูลทดสอบ",
-    backup:"สำรองข้อมูล",
+    backup:"สำรองข้อมูล", migrate:"ย้ายเครื่องเซิร์ฟเวอร์",
     calendar:"ปฏิทินการดำเนินงาน",
     circulars:"หนังสือเวียน",
     "sign-queue":"เอกสารรอลงนาม",
@@ -1391,6 +1392,8 @@ function AdminApp({ user, setUser, go, theme, setTheme, onLogout }) {
     content = <AiSettingsPage/>;
   } else if (view === "testdata" && role === "admin") {
     content = <TestDataPage cases={cases} onChanged={refreshCases}/>;
+  } else if (view === "migrate" && role === "admin") {
+    content = <MigrateExportPage/>;
   } else if (view === "backup" && (role === "admin" || role === "dir_admin" || role === "head_secretary")) {
     content = <BackupPage currentUser={user} onChanged={refreshCases}/>;
   } else if (view === "ext-agencies" && (role === "admin" || role === "head_secretary")) {

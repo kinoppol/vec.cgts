@@ -133,5 +133,9 @@ The API enforces this: `GET /api/cases.php` filters rows server-side based on `$
 - git argv is fixed and run via `proc_open([...])` (no shell). POSTs must be `application/json` (CSRF guard). Refuses when HEAD has unpushed commits; tracked files modified on the server are listed and overwritten only after confirmation. Disable with `define('CGTS_SELF_UPDATE', false)` in `config/db.php`. Logged in `audit_log` as `self_update` / `self_update_fail`.
 - Never press "อัปเดตตอนนี้" on a dev checkout with uncommitted work — `reset --hard` discards it.
 
+### Server migration export (`api/migrate_export.php`, `api/_zipstream.php`, `MigrateExportPage` in `admin-roles.jsx`)
+- ข้อมูลและความปลอดภัย → "ย้ายเครื่องเซิร์ฟเวอร์" (admin only). POST `{password, include_key}` re-checks the admin password and returns a single-use 5-minute token; `GET ?token=` streams a zip: `database.sql` (pure-PHP dump of every table — DROP/CREATE/INSERT, `time_zone '+07:00'`, BLOBs as hex; import with `mysql db < database.sql`), `uploads/**`, optional `config/ai_secret.key`, `manifest.json`, `README-ย้ายระบบ.txt`.
+- `ZipStream` writes straight to output (ZIP64, UTF-8 names), so size isn't limited by memory. The server sets cookie `mx_dl` when streaming starts so the page can switch from "preparing" to "downloading". Logged as `migrate_export` in `audit_log`.
+
 ### Impersonation
 Admin can impersonate any non-admin user via `POST /api/impersonate.php`. The session stores `impersonator_id` and `impersonator_name`; `index.php` injects `is_impersonating: true` into `__INITIAL_USER__`. A banner is shown in `AdminApp`.
