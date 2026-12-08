@@ -244,6 +244,321 @@ function SchemaMigrationCard() {
   );
 }
 
+/* ---------------- อัปเดตระบบจาก GitHub (admin) ---------------- */
+/* เรียก api/self_update.php โดยตรง (ไม่ผ่าน apiFetch) เพื่อเก็บ hint / output ของ git ไว้แสดง */
+async function suCall(action, body) {
+  const res = await fetch((window.__APP_BASE__ || '') + '/api/self_update.php' + (action ? '?action=' + action : ''), {
+    method: action ? 'POST' : 'GET', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: action ? JSON.stringify(body || {}) : undefined,
+  });
+  const j = await res.json().catch(() => ({ error: 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (HTTP ' + res.status + ')' }));
+  if (!res.ok || j.error) { const e = new Error(j.error || res.statusText); Object.assign(e, { hint: j.hint, output: j.output, permission: j.permission }); throw e; }
+  return j;
+}
+
+const SU_STEPS = [
+  { key: 'preflight', ic: 'shieldCheck', l: 'ตรวจความพร้อมและสิทธิ์ไฟล์' },
+  { key: 'fetch',     ic: 'download',    l: 'ดาวน์โหลดเวอร์ชันใหม่จาก GitHub' },
+  { key: 'apply',     ic: 'layers',      l: 'ติดตั้งไฟล์เวอร์ชันใหม่' },
+  { key: 'finalize',  ic: 'database',    l: 'อัปเดตฐานข้อมูลและล้างแคช' },
+  { key: 'reload',    ic: 'refresh',     l: 'โหลดระบบใหม่' },
+];
+
+const suDate = iso => iso ? new Date(iso).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+
+function SuGitOutput({ text }) {
+  if (!text) return null;
+  return (
+    <details style={{marginTop:8}}>
+      <summary className="tiny muted" style={{cursor:'pointer'}}>ผลลัพธ์จาก git</summary>
+      <pre className="su-pre">{text}</pre>
+    </details>
+  );
+}
+
+/* หน้าต่างแสดงความคืบหน้าระหว่างอัปเดต (แอนิเมชัน) */
+function SuProgressOverlay({ step, failed, error, done, result, elapsed, countdown, onClose, onReload }) {
+  const cur = SU_STEPS[Math.min(step, SU_STEPS.length - 1)];
+  const pct = done ? 100 : Math.round((step / SU_STEPS.length) * 100);
+  const state = failed ? 'fail' : done ? 'done' : 'run';
+  return (
+    <div className="su-overlay" role="dialog" aria-modal="true" aria-live="polite">
+      <div className={"su-panel su-" + state}>
+        <div className="su-hero">
+          <div className="su-orbit">
+            <span className="su-ring"/>
+            <span className="su-dot su-dot-a"/><span className="su-dot su-dot-b"/><span className="su-dot su-dot-c"/>
+            <div className="su-core" key={state + step}>
+              <Icon name={failed ? 'x' : done ? 'check' : cur.ic} style={{width:34,height:34}}/>
+            </div>
+          </div>
+          <h3 style={{margin:'18px 0 4px',fontSize:18}}>
+            {failed ? 'อัปเดตไม่สำเร็จ' : done ? 'อัปเดตเรียบร้อย' : 'กำลังอัปเดตระบบ…'}
+          </h3>
+          <div className="muted sm">
+            {failed ? 'ระบบหยุดที่ขั้นตอน “' + cur.l + '”'
+              : done ? (countdown > 0 ? 'กำลังโหลดระบบเวอร์ชันใหม่ใน ' + countdown + ' วินาที' : 'กำลังโหลดระบบเวอร์ชันใหม่…')
+              : cur.l + ' · ' + elapsed + ' วินาที'}
+          </div>
+        </div>
+
+        <div className="su-bar"><div className={"su-bar-fill" + (state === 'run' ? ' su-striped' : '')} style={{width: Math.max(pct, 4) + '%'}}/></div>
+        <div className="vcenter between tiny faint tnum" style={{marginTop:4}}>
+          <span>{done ? 'เสร็จสิ้น' : 'ขั้นตอน ' + (Math.min(step, SU_STEPS.length - 1) + 1) + ' / ' + SU_STEPS.length}</span><span>{pct}%</span>
+        </div>
+
+        <ol className="su-steps">
+          {SU_STEPS.map((s, i) => {
+            const st = done || i < step ? 'ok' : i === step ? (failed ? 'err' : 'active') : 'wait';
+            return (
+              <li key={s.key} className={"su-step su-step-" + st}>
+                <span className="su-step-ic">
+                  {st === 'ok' ? <Icon name="check" style={{width:14,height:14}}/>
+                    : st === 'err' ? <Icon name="x" style={{width:14,height:14}}/>
+                    : st === 'active' ? <span className="su-spin"/> : <span className="su-wait"/>}
+                </span>
+                <span>{s.l}</span>
+              </li>
+            );
+          })}
+        </ol>
+
+        {done && result && result.to && (
+          <div className="notice notice-ok su-pop" style={{marginTop:12}}>
+            <Icon name="checkCircle"/>
+            <div className="sm">อัปเดตจาก <code>{result.from.short}</code> → <code>{result.to.short}</code> ({result.commits} commit)
+              {result.migrated > 0 && <> · ปรับฐานข้อมูล {result.migrated} รายการ</>}</div>
+          </div>
+        )}
+        {failed && error && (
+          <div className="notice notice-err" style={{marginTop:12}}>
+            <Icon name="alert"/>
+            <div style={{minWidth:0}}>
+              <b>{error.message}</b>
+              {error.hint && <div className="sm" style={{marginTop:4}}>{error.hint}</div>}
+              <SuGitOutput text={error.output}/>
+            </div>
+          </div>
+        )}
+
+        {!done && !failed && <div className="tiny faint" style={{marginTop:14,textAlign:'center'}}>กรุณาอย่าปิดหรือรีเฟรชหน้านี้จนกว่าจะเสร็จ</div>}
+        {(failed || done) && (
+          <div className="vcenter" style={{justifyContent:'flex-end',gap:8,marginTop:14}}>
+            {failed && <button className="btn btn-outline" onClick={onClose}>ปิด</button>}
+            {done && <button className="btn btn-primary" onClick={onReload}><Icon name="refresh" style={{width:15,height:15}}/> โหลดระบบใหม่ตอนนี้</button>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SystemUpdateCard() {
+  const [info, setInfo]       = React.useState(null);
+  const [loadErr, setLoadErr] = React.useState('');
+  const [checking, setChecking] = React.useState(false);
+  const [check, setCheck]     = React.useState(null);     // ผลตรวจอัปเดตล่าสุด
+  const [checkErr, setCheckErr] = React.useState(null);
+  const [run, setRun]         = React.useState(null);     // {step, failed, error, done, result}
+  const [elapsed, setElapsed] = React.useState(0);
+  const [countdown, setCountdown] = React.useState(0);
+
+  const load = () => { setLoadErr(''); return suCall().then(setInfo).catch(e => setLoadErr(e.message)); };
+  React.useEffect(() => { load(); }, []);
+
+  const running = run && !run.failed && !run.done;
+  /* นับเวลา + เตือนก่อนปิดหน้าระหว่างอัปเดต */
+  React.useEffect(() => {
+    if (!running) return;
+    const t0 = Date.now(); setElapsed(0);
+    const iv = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 500);
+    const warn = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => { clearInterval(iv); window.removeEventListener('beforeunload', warn); };
+  }, [running]);
+  /* อัปเดตเสร็จ → นับถอยหลังแล้วโหลดหน้าใหม่ (index.php ตรวจ filemtime ของ .jsx และ migrate ให้อัตโนมัติ) */
+  React.useEffect(() => {
+    if (!run || !run.done) return;
+    setCountdown(4);
+    const iv = setInterval(() => setCountdown(c => {
+      if (c <= 1) { clearInterval(iv); window.location.reload(); return 0; }
+      return c - 1;
+    }), 1000);
+    return () => clearInterval(iv);
+  }, [run && run.done]);
+
+  const doCheck = async () => {
+    setChecking(true); setCheckErr(null);
+    try {
+      const r = await suCall('fetch');
+      setCheck(r);
+      setInfo(i => ({ ...i, status: r.status }));
+    } catch (e) { setCheckErr(e); setCheck(null); }
+    setChecking(false);
+  };
+
+  const doUpdate = async () => {
+    const st = (check && check.status) || info.status;
+    const n = check ? check.incoming.length : 0;
+    let msg = 'อัปเดตระบบเป็นเวอร์ชันล่าสุดจาก GitHub ตอนนี้?' + (n ? '\n\nมี ' + n + ' รายการเปลี่ยนแปลงใหม่' : '');
+    if (st.modified_count) msg += '\n\n⚠ ไฟล์ที่ถูกแก้บนเซิร์ฟเวอร์ ' + st.modified_count + ' ไฟล์จะถูกทับด้วยเวอร์ชันจาก GitHub (ย้อนคืนไม่ได้)';
+    msg += '\n\nระหว่างอัปเดต ผู้ใช้คนอื่นอาจใช้งานสะดุดชั่วครู่ · แนะนำให้สำรองข้อมูลก่อน';
+    if (!confirm(msg)) return;
+
+    const r = { step: 0, failed: false, error: null, done: false, result: null };
+    setRun({ ...r });
+    const go = s => { r.step = s; setRun({ ...r }); };
+    const pause = ms => new Promise(res => setTimeout(res, ms));   // ให้เห็นแต่ละขั้นตอนชัดขึ้น
+    try {
+      await suCall('preflight'); await pause(400);
+      go(1);
+      const f = await suCall('fetch');
+      if (!f.target) throw Object.assign(new Error('ไม่พบเวอร์ชันบน GitHub'), { hint: 'ตรวจว่า branch ' + f.status.upstream + ' มีอยู่บน remote' });
+      await pause(300);
+      go(2);
+      const a = await suCall('apply', { target: f.target, allow_modified: true });
+      await pause(300);
+      go(3);
+      const z = await suCall('finalize');
+      if (!z.ok) throw Object.assign(new Error('ติดตั้งโค้ดแล้ว แต่ปรับโครงสร้างฐานข้อมูลไม่สำเร็จ'),
+        { hint: 'ไปที่ ตั้งค่าระบบ › ฐานข้อมูล เพื่อตรวจสอบ', output: z.log.filter(l => !l.ok).map(l => l.msg).join('\n') });
+      await pause(300);
+      go(4);
+      r.result = { ...a, migrated: z.log.length, unchanged: a.unchanged };
+      if (a.unchanged) r.result = null;
+      await pause(500);
+      r.done = true; setRun({ ...r });
+    } catch (e) {
+      r.failed = true; r.error = e; setRun({ ...r });
+      load();
+    }
+  };
+
+  if (loadErr) return <div className="notice notice-err"><Icon name="alert"/><div>{loadErr}</div></div>;
+  if (!info) return <div className="card card-pad"><SkeletonRows rows={4}/></div>;
+
+  const st = info.status;
+  const behind = check ? check.incoming.length : null;
+
+  return (
+    <>
+      {run && <SuProgressOverlay {...run} elapsed={elapsed} countdown={countdown}
+        onClose={() => setRun(null)} onReload={() => window.location.reload()}/>}
+
+      <div className="card card-pad">
+        <div className="vcenter between" style={{marginBottom:12}}>
+          <div className="vcenter" style={{gap:8}}>
+            <Icon name="refresh" style={{width:18,height:18,color:'var(--maroon)'}}/>
+            <h3 style={{fontSize:15,margin:0}}>อัปเดตระบบจาก GitHub</h3>
+          </div>
+          {!info.available ? <span className="badge badge-danger">ใช้งานไม่ได้</span>
+            : behind === null ? <span className="badge">ยังไม่ได้ตรวจ</span>
+            : behind > 0 ? <span className="badge badge-warn su-pop">มีเวอร์ชันใหม่ {behind} รายการ</span>
+            : <span className="badge badge-ok su-pop">เป็นเวอร์ชันล่าสุด</span>}
+        </div>
+
+        {!info.available && (
+          <div className="notice notice-warn">
+            <Icon name="alert"/>
+            <div><b>ใช้ปุ่มอัปเดตไม่ได้บนเซิร์ฟเวอร์นี้</b><div className="sm" style={{marginTop:4}}>{info.reason}</div>
+              <div className="sm" style={{marginTop:6}}>อัปเดตด้วยตนเองบนเซิร์ฟเวอร์: <code>git -C &lt;โฟลเดอร์ระบบ&gt; pull</code></div></div>
+          </div>
+        )}
+
+        {st && <table className="tbl" style={{marginBottom:12}}><tbody>
+          <tr><td className="muted" style={{width:180}}>เวอร์ชันปัจจุบัน</td>
+            <td><b className="tnum">{st.version || '—'}</b> <code className="tiny">{st.commit.short}</code>
+              <div className="sm">{st.commit.subject}</div>
+              <div className="tiny faint">{suDate(st.commit.time)} · {st.commit.author}</div></td></tr>
+          <tr><td className="muted">Branch</td><td className="tnum">{st.branch} → {st.upstream}</td></tr>
+          {st.remote && <tr><td className="muted">Repository</td><td className="tnum sm" style={{wordBreak:'break-all'}}>{st.remote}</td></tr>}
+        </tbody></table>}
+
+        {info.permission && (
+          <div className="notice notice-err" style={{marginBottom:12}}>
+            <Icon name="alert"/>
+            <div style={{minWidth:0}}><b>{info.permission.msg}</b>
+              <div className="sm" style={{marginTop:4}}>แก้ด้วยคำสั่ง (รันในนาม root): <code>{info.permission.fix}</code></div>
+              <div className="tiny faint" style={{marginTop:4}}>ตัวอย่างไฟล์: {info.permission.files.join(', ')}</div></div>
+          </div>
+        )}
+        {st && st.ahead > 0 && (
+          <div className="notice notice-err" style={{marginBottom:12}}>
+            <Icon name="alert"/>
+            <div>เครื่องนี้มี <b>{st.ahead} commit</b> ที่ยังไม่ได้ push ขึ้น GitHub — ระบบจะไม่อัปเดตเพื่อไม่ให้ commit เหล่านั้นหายไป</div>
+          </div>
+        )}
+        {st && st.modified_count > 0 && (
+          <div className="notice notice-warn" style={{marginBottom:12}}>
+            <Icon name="alert"/>
+            <div style={{minWidth:0}}><b>ไฟล์ที่ถูกแก้บนเซิร์ฟเวอร์ {st.modified_count} ไฟล์จะถูกทับเมื่ออัปเดต</b>
+              <div className="tiny" style={{marginTop:4,wordBreak:'break-all'}}>{st.modified.slice(0, 10).join(', ')}{st.modified_count > 10 ? ' …' : ''}</div></div>
+          </div>
+        )}
+
+        {checking && (
+          <div className="su-scan"><span className="su-scan-ic"><Icon name="download" style={{width:18,height:18}}/></span>
+            <div><b className="sm">กำลังตรวจหาเวอร์ชันใหม่จาก GitHub…</b><div className="su-dots"><i/><i/><i/></div></div></div>
+        )}
+        {checkErr && (
+          <div className="notice notice-err" style={{marginBottom:12}}>
+            <Icon name="alert"/>
+            <div style={{minWidth:0}}><b>{checkErr.message}</b>{checkErr.hint && <div className="sm" style={{marginTop:4}}>{checkErr.hint}</div>}
+              <SuGitOutput text={checkErr.output}/></div>
+          </div>
+        )}
+        {check && !checking && check.incoming.length > 0 && (
+          <div className="su-commits fade-in">
+            <div className="sm" style={{fontWeight:600,marginBottom:6}}>รายการเปลี่ยนแปลงใหม่ ({check.incoming.length}{check.incoming.length >= 50 ? '+' : ''})</div>
+            <ul>
+              {check.incoming.map((c, i) => (
+                <li key={c.sha} style={{animationDelay: Math.min(i, 12) * 40 + 'ms'}}>
+                  <code className="tiny">{c.short}</code> <span className="sm">{c.subject}</span>
+                  <span className="tiny faint"> · {suDate(c.time)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {info.available && (
+          <div className="vcenter" style={{justifyContent:'flex-end',gap:8,flexWrap:'wrap',marginTop:12}}>
+            <button className="btn btn-outline" disabled={checking || running} onClick={doCheck}>
+              <Icon name="refresh" className={checking ? 'su-rotating' : ''} style={{width:15,height:15}}/> {checking ? 'กำลังตรวจ…' : 'ตรวจอัปเดต'}
+            </button>
+            <button className={"btn btn-primary" + (behind > 0 ? ' su-attn' : '')}
+              disabled={checking || running || !!info.permission || (st && st.ahead > 0) || behind === 0 || behind === null}
+              title={behind === null ? 'กด “ตรวจอัปเดต” ก่อน' : ''} onClick={doUpdate}>
+              <Icon name="download" style={{width:15,height:15}}/> อัปเดตตอนนี้
+            </button>
+          </div>
+        )}
+        <div className="faint tiny" style={{marginTop:10}}>
+          ใช้ <code>git fetch</code> + <code>reset --hard</code> · ไฟล์ที่ไม่ได้อยู่ใน git (config/db.php, uploads/, คีย์เข้ารหัส) จะไม่ถูกแตะ ·
+          หลังอัปเดตระบบจะปรับโครงสร้างฐานข้อมูลให้อัตโนมัติ · แนะนำให้สำรองข้อมูลก่อนอัปเดต
+        </div>
+      </div>
+
+      {info.history.length > 0 && (
+        <div className="card card-pad" style={{marginTop:16}}>
+          <h3 style={{fontSize:15,margin:'0 0 10px'}}>ประวัติการอัปเดต</h3>
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th style={{width:160}}>เวลา</th><th style={{width:150}}>ผู้ดำเนินการ</th><th>รายละเอียด</th></tr></thead>
+            <tbody>{info.history.map((h, i) => (
+              <tr key={i}>
+                <td className="tnum sm">{suDate(String(h.created_at).replace(' ', 'T'))}</td>
+                <td className="sm">{h.display_name || '—'}</td>
+                <td className="sm">{h.action === 'self_update_fail' && <span className="badge badge-danger" style={{marginRight:6}}>ล้มเหลว</span>}{h.detail}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
+    </>
+  );
+}
+
 const SETTINGS_TABS = [
   { id: 'general',  label: 'ทั่วไป',             icon: 'home' },
   { id: 'security', label: 'ความปลอดภัย',        icon: 'shieldCheck' },
@@ -252,6 +567,7 @@ const SETTINGS_TABS = [
   { id: 'database', label: 'ฐานข้อมูล',          icon: 'database' },
   { id: 'ai',       label: 'ผู้ช่วย AI',          icon: 'sparkle' },
   { id: 'dsig',     label: 'ลายเซ็นดิจิทัล',       icon: 'stamp' },
+  { id: 'update',   label: 'อัปเดตระบบ',          icon: 'refresh' },
 ];
 
 /* tab: ส่วนที่จะแสดง — ส่งมาจากแท็บหลักของเมนู "ตั้งค่าระบบ" (แท็บชั้นเดียว ไม่มีแท็บซ้อนในหน้า) */
@@ -313,7 +629,8 @@ function SystemSettingsPage({ tab: fixedTab }) {
         info={tab === 'dsig' ? DSIG_SETTINGS_INFO : null}/>
       {tab === 'ai' ? <div style={{maxWidth:980}}><AiSettingsPage embedded/></div>
        : tab === 'dsig' ? <div style={{maxWidth:820}}><DigitalSignSettingsPage/></div>
-       : tab === 'database' ? <div style={{maxWidth:720}}><SchemaMigrationCard/></div> : (
+       : tab === 'database' ? <div style={{maxWidth:720}}><SchemaMigrationCard/></div>
+       : tab === 'update' ? <div style={{maxWidth:820}}><SystemUpdateCard/></div> : (
       <div className="card card-pad" style={{maxWidth:720}}>
         {tab === 'general' && <>
         <h3 style={{fontSize:15,marginBottom:16}}>หน่วยงาน</h3>

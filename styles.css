@@ -617,3 +617,76 @@ table.tbl tbody tr:last-child td { border-bottom: none; }
 .ai-ref:hover { background: color-mix(in srgb, var(--maroon) 10%, var(--surface)); }
 .ai-ref b { font-weight:600; }
 .ai-ref-sub { color:var(--ink-3); max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ───────── อัปเดตระบบจาก GitHub (SystemUpdateCard) ───────── */
+.su-overlay { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(20, 10, 12, .55); backdrop-filter: blur(3px); animation: fade .2s ease; }
+.su-panel { width: 100%; max-width: 460px; max-height: 92vh; overflow: auto; background: var(--surface); color: var(--ink, inherit);
+  border-radius: 16px; padding: 26px 24px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.3); animation: pop .3s cubic-bezier(.2,.9,.3,1.2); }
+.su-hero { text-align: center; }
+.su-orbit { position: relative; width: 112px; height: 112px; margin: 0 auto; }
+.su-ring { position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 25%, var(--maroon) 60%, var(--gold, #C9A227) 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+          mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  animation: suSpin 1.1s linear infinite; }
+.su-dot { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--maroon); opacity: .7; }
+.su-dot-a { animation: suOrbit 2.4s linear infinite; }
+.su-dot-b { animation: suOrbit 2.4s linear infinite -0.8s; background: var(--gold, #C9A227); }
+.su-dot-c { animation: suOrbit 2.4s linear infinite -1.6s; width: 6px; height: 6px; margin: -3px; }
+.su-core { position: absolute; inset: 16px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--maroon-50, #F6E9EB); color: var(--maroon); animation: suPopIn .45s cubic-bezier(.2,.9,.3,1.4), suBreath 1.8s ease-in-out .45s infinite; }
+.su-done .su-ring, .su-fail .su-ring { animation: none; background: var(--ok); }
+.su-fail .su-ring { background: var(--danger); }
+.su-done .su-dot, .su-fail .su-dot { display: none; }
+.su-done .su-core { background: var(--ok-bg); color: var(--ok); animation: suPopIn .5s cubic-bezier(.2,.9,.3,1.6); }
+.su-fail .su-core { background: var(--danger-bg); color: var(--danger); animation: suShake .5s ease; }
+.su-bar { height: 10px; margin-top: 20px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.su-bar-fill { height: 100%; border-radius: 99px; background: var(--maroon); transition: width .6s cubic-bezier(.4,0,.2,1); }
+.su-done .su-bar-fill { background: var(--ok); }
+.su-fail .su-bar-fill { background: var(--danger); }
+.su-striped { background-image: linear-gradient(45deg, rgba(255,255,255,.28) 25%, transparent 25%, transparent 50%,
+  rgba(255,255,255,.28) 50%, rgba(255,255,255,.28) 75%, transparent 75%, transparent); background-size: 18px 18px; animation: suStripes .7s linear infinite; }
+.su-steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+.su-step { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink-3, #888); transition: color .3s; }
+.su-step-ic { flex: none; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--surface-3); color: var(--ink-3, #888); }
+.su-step-active { color: var(--ink, inherit); font-weight: 600; }
+.su-step-active .su-step-ic { background: var(--maroon-50, #F6E9EB); color: var(--maroon); box-shadow: 0 0 0 0 rgba(122,30,42,.35); animation: suPulse 1.4s ease-out infinite; }
+.su-step-ok { color: var(--ink-2, inherit); }
+.su-step-ok .su-step-ic { background: var(--ok); color: #fff; animation: suPopIn .35s cubic-bezier(.2,.9,.3,1.6); }
+.su-step-err { color: var(--danger); font-weight: 600; }
+.su-step-err .su-step-ic { background: var(--danger); color: #fff; animation: suShake .45s ease; }
+.su-spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: suSpin .7s linear infinite; }
+.su-wait { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .5; }
+.su-pre { margin: 6px 0 0; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 8px; background: #1a1a1a; color: #e5e5e5;
+  font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; }
+.su-pop { animation: suPopIn .4s cubic-bezier(.2,.9,.3,1.5); }
+.su-rotating { animation: suSpin .9s linear infinite; }
+.su-attn { animation: btnAttnPulse 1.8s ease-in-out infinite; }
+.su-scan { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 12px; border-radius: var(--r-md, 10px);
+  background: var(--surface-2); border: 1px dashed var(--line); }
+.su-scan-ic { position: relative; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--maroon-50, #F6E9EB); color: var(--maroon); }
+.su-scan-ic::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--maroon); animation: suRipple 1.4s ease-out infinite; }
+.su-scan-ic svg { animation: suDrop 1.2s ease-in-out infinite; }
+.su-dots { display: flex; gap: 4px; margin-top: 4px; }
+.su-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--maroon); animation: rslDotAi 1.2s infinite ease-in-out; }
+.su-dots i:nth-child(2) { animation-delay: .15s; } .su-dots i:nth-child(3) { animation-delay: .3s; }
+.su-commits { margin-top: 4px; padding: 12px 14px; border-radius: var(--r-md, 10px); background: var(--surface-2); border: 1px solid var(--line); }
+.su-commits ul { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+.su-commits li { padding: 5px 0; border-top: 1px solid var(--line); animation: suSlideIn .35s ease both; }
+.su-commits li:first-child { border-top: 0; }
+@keyframes suSpin    { to { transform: rotate(360deg); } }
+@keyframes suOrbit   { from { transform: rotate(0deg) translateX(62px); } to { transform: rotate(360deg) translateX(62px); } }
+@keyframes suPopIn   { 0% { transform: scale(.4); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes suBreath  { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes suShake   { 0%,100% { transform: translateX(0); } 20%,60% { transform: translateX(-5px); } 40%,80% { transform: translateX(5px); } }
+@keyframes suStripes { from { background-position: 0 0; } to { background-position: 18px 0; } }
+@keyframes suPulse   { 0% { box-shadow: 0 0 0 0 rgba(122,30,42,.4); } 100% { box-shadow: 0 0 0 9px rgba(122,30,42,0); } }
+@keyframes suRipple  { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.6); opacity: 0; } }
+@keyframes suDrop    { 0%,100% { transform: translateY(-2px); } 50% { transform: translateY(3px); } }
+@keyframes suSlideIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .su-ring, .su-dot, .su-core, .su-striped, .su-step-ic, .su-spin, .su-rotating, .su-attn, .su-scan-ic::after, .su-scan-ic svg { animation-duration: 3s !important; }
+}
