@@ -12,6 +12,7 @@
  */
 require_once __DIR__ . '/_common.php';
 require_once __DIR__ . '/_zipstream.php';
+require_once __DIR__ . '/_migrate.php';
 
 $auth = require_auth();
 if ($auth['role'] !== 'admin' || !empty($_SESSION['impersonator_id'])) err('เฉพาะผู้ดูแลระบบ (admin) เท่านั้น', 403);
@@ -81,77 +82,6 @@ session_write_close();                       // ไม่ล็อก session �
 @ini_set('zlib.output_compression', '0');
 @ini_set('memory_limit', '512M');
 
-/* 1) dump ฐานข้อมูล → ไฟล์ชั่วคราวแบบ raw deflate (คำนวณ CRC ของข้อมูลดิบไปพร้อมกัน) */
-function mx_dump_db(PDO $db, string $tmp): array
-{
-    $fh   = fopen($tmp, 'wb');
-    $zctx = function_exists('deflate_init') ? deflate_init(ZLIB_ENCODING_RAW, ['level' => 6]) : null;
-    $crc  = hash_init('crc32b');
-    $raw  = 0;
-    $w = function (string $s) use ($fh, $zctx, $crc, &$raw) {
-        hash_update($crc, $s); $raw += strlen($s);
-        fwrite($fh, $zctx ? deflate_add($zctx, $s, ZLIB_NO_FLUSH) : $s);
-    };
-
-    $dbName = (string)$db->query('SELECT DATABASE()')->fetchColumn();
-    $w("-- vec.cgts — ส่งออกเพื่อย้ายระบบ\n-- ฐานข้อมูลต้นทาง: $dbName · " . date('Y-m-d H:i:s') . "\n"
-     . "-- นำเข้า: mysql -u <user> -p <database> < database.sql  (จะแทนที่ตารางเดิมทั้งหมด)\n\n"
-     . "SET NAMES utf8mb4;\nSET time_zone = '+07:00';\nSET FOREIGN_KEY_CHECKS = 0;\nSET UNIQUE_CHECKS = 0;\n"
-     . "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n");
-
-    $objs  = $db->query('SHOW FULL TABLES')->fetchAll(PDO::FETCH_NUM);
-    $views = [];
-    $stats = ['tables' => 0, 'rows' => 0];
-    foreach ($objs as [$table, $type]) {
-        if ($type !== 'BASE TABLE') { $views[] = $table; continue; }
-        $q = '`' . str_replace('`', '``', $table) . '`';
-        $create = $db->query("SHOW CREATE TABLE $q")->fetch(PDO::FETCH_NUM)[1];
-        $w("-- ----------------------------------------\n-- $table\nDROP TABLE IF EXISTS $q;\n$create;\n");
-
-        $cols = $db->prepare('SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS
-                              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION');
-        $cols->execute([$table]);
-        $kinds = [];
-        foreach ($cols->fetchAll(PDO::FETCH_NUM) as [, $dt]) {
-            $dt = strtolower($dt);
-            $kinds[] = preg_match('/blob|binary/', $dt) ? 'bin'
-                     : (preg_match('/^(tinyint|smallint|mediumint|int|bigint|decimal|float|double|bit)$/', $dt) ? 'num' : 'str');
-        }
-
-        $db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
-        $rs = $db->query("SELECT * FROM $q");
-        $batch = []; $len = 0; $head = "INSERT INTO $q VALUES\n";
-        while ($row = $rs->fetch(PDO::FETCH_NUM)) {
-            $vals = [];
-            foreach ($row as $i => $v) {
-                if ($v === null) { $vals[] = 'NULL'; continue; }
-                $k = $kinds[$i] ?? 'str';
-                $vals[] = $k === 'num' && is_numeric($v) ? (string)$v
-                        : ($k === 'bin' ? ($v === '' ? "''" : '0x' . bin2hex($v)) : $db->quote((string)$v));
-            }
-            $line = '(' . implode(',', $vals) . ')';
-            $batch[] = $line; $len += strlen($line);
-            $stats['rows']++;
-            if ($len > 1_000_000 || count($batch) >= 500) { $w($head . implode(",\n", $batch) . ";\n"); $batch = []; $len = 0; }
-        }
-        if ($batch) $w($head . implode(",\n", $batch) . ";\n");
-        $rs->closeCursor();
-        $db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
-        $w("\n");
-        $stats['tables']++;
-    }
-    foreach ($views as $v) {
-        $q = '`' . str_replace('`', '``', $v) . '`';
-        $def = $db->query("SHOW CREATE VIEW $q")->fetch(PDO::FETCH_NUM)[1];
-        $def = preg_replace('/\sDEFINER=`[^`]*`@`[^`]*`/', '', $def);
-        $w("DROP VIEW IF EXISTS $q;\n$def;\n\n");
-    }
-    $w("SET FOREIGN_KEY_CHECKS = 1;\nSET UNIQUE_CHECKS = 1;\n");
-    if ($zctx) fwrite($fh, deflate_add($zctx, '', ZLIB_FINISH));
-    fclose($fh);
-    return ['crc' => (int)hexdec(hash_final($crc)), 'raw' => $raw, 'deflated' => (bool)$zctx] + $stats;
-}
-
 $tmp = tempnam(sys_get_temp_dir(), 'mxd');
 try {
     $dump = mx_dump_db($db, $tmp);
@@ -196,7 +126,9 @@ $readme = <<<TXT
        git clone https://github.com/kinoppol/vec.cgts.git /var/www/vec.cgts
   2) เปิด http://<เครื่องใหม่>/vec.cgts/install.php ตั้งค่าการเชื่อมต่อฐานข้อมูลให้เสร็จ
      (ขั้นนี้สร้าง config/db.php — ข้อมูลตัวอย่างที่ติดตั้งจะถูกแทนที่ในขั้นที่ 3)
-  3) นำเข้าฐานข้อมูล (แทนที่ตารางทั้งหมดด้วยข้อมูลจากเครื่องเดิม)
+  3) วิธีที่ง่ายที่สุด: เข้าสู่ระบบด้วย admin ของเครื่องใหม่ → ข้อมูลและความปลอดภัย › ย้ายเครื่องเซิร์ฟเวอร์
+     → "นำเข้าข้อมูลจากเครื่องเดิม" แล้วเลือกไฟล์ zip นี้ (ทำขั้นที่ 3–4 ให้อัตโนมัติ แล้วข้ามไปขั้นที่ 5)
+     หรือทำเอง — นำเข้าฐานข้อมูล (แทนที่ตารางทั้งหมดด้วยข้อมูลจากเครื่องเดิม)
        mysql -u <user> -p <ชื่อฐานข้อมูล> < database.sql
   4) คัดลอกโฟลเดอร์ uploads/ ไปทับ <โฟลเดอร์ระบบ>/uploads/
      และคัดลอก config/ai_secret.key ไปไว้ที่ <โฟลเดอร์ระบบ>/config/ai_secret.key

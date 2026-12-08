@@ -1148,7 +1148,7 @@ function MigrateExportPage() {
 
   return (
     <div className="fade-in">
-      <PageHead title="ย้ายเครื่องเซิร์ฟเวอร์" sub="ส่งออกข้อมูลทั้งระบบเป็นไฟล์ .zip เพื่อนำไปติดตั้งบนเครื่องใหม่"/>
+      <PageHead title="ย้ายเครื่องเซิร์ฟเวอร์" sub="ส่งออกข้อมูลทั้งระบบเป็นไฟล์ .zip บนเครื่องเดิม แล้วนำเข้าบนเครื่องใหม่"/>
       <iframe ref={frameRef} title="download" style={{display:'none'}}/>
       <div className="card card-pad" style={{maxWidth:760}}>
         <div className="vcenter" style={{gap:8,marginBottom:12}}>
@@ -1214,12 +1214,13 @@ function MigrateExportPage() {
           <ol className="sm" style={{margin:'8px 0 0 18px',padding:0,lineHeight:1.8}}>
             <li>ติดตั้ง PHP 8+, MariaDB 10+, git แล้ว <code>git clone</code> โค้ดของระบบ</li>
             <li>เปิด <code>install.php</code> บนเครื่องใหม่ ตั้งค่าการเชื่อมต่อฐานข้อมูลให้เสร็จ</li>
-            <li>นำเข้าข้อมูล: <code>mysql -u &lt;user&gt; -p &lt;ชื่อฐานข้อมูล&gt; &lt; database.sql</code> (แทนที่ข้อมูลตัวอย่างทั้งหมด)</li>
-            <li>คัดลอก <code>uploads/</code> และ <code>config/ai_secret.key</code> ไปไว้ในโฟลเดอร์ระบบ</li>
+            <li>เข้าสู่ระบบด้วย admin ของเครื่องใหม่ → เมนูนี้ → <b>นำเข้าข้อมูลจากเครื่องเดิม</b> (ด้านล่าง) แล้วเลือกไฟล์ .zip<br/><span className="tiny faint">หรือทำเอง: <code>mysql -u &lt;user&gt; -p &lt;ฐานข้อมูล&gt; &lt; database.sql</code> แล้วคัดลอก <code>uploads/</code> และ <code>config/ai_secret.key</code></span></li>
             <li>ให้บัญชีเว็บเป็นเจ้าของไฟล์ (<code>chown -R www-data:www-data …</code>) แล้วเข้าสู่ระบบด้วยบัญชีเดิม</li>
           </ol>
         </details>
       </div>
+
+      <MigrateImportCard/>
 
       {info && info.history.length > 0 && (
         <div className="card card-pad" style={{maxWidth:760,marginTop:16}}>
@@ -1237,4 +1238,298 @@ function MigrateExportPage() {
   );
 }
 
-Object.assign(window, { RoleLabelsPage, SystemSettingsPage, TestDataPage, BackupPage, MigrateExportPage });
+/* ---------------- นำเข้าไฟล์ย้ายระบบ (บนเครื่องใหม่) ---------------- */
+async function mxCall(action, body, raw) {
+  const res = await fetch((window.__APP_BASE__ || '') + '/api/migrate_import.php' + (action ? '?action=' + action : ''), {
+    method: action ? 'POST' : 'GET', credentials: 'same-origin',
+    headers: { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
+    body: raw || (action ? JSON.stringify(body || {}) : undefined),
+  });
+  const j = await res.json().catch(() => ({ error: res.status === 413 ? 'ก้อนข้อมูลใหญ่เกินที่เซิร์ฟเวอร์รับ' : 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (HTTP ' + res.status + ')' }));
+  if (!res.ok || j.error) { const e = new Error(j.error || res.statusText); Object.assign(e, { status: res.status, data: j }); throw e; }
+  return j;
+}
+
+const MX_STEPS = [
+  { key: 'backup',  ic: 'shieldCheck', l: 'สำรองฐานข้อมูลปัจจุบันไว้ก่อน' },
+  { key: 'extract', ic: 'layers',      l: 'แตกไฟล์ฐานข้อมูลจาก zip' },
+  { key: 'db',      ic: 'database',    l: 'นำเข้าฐานข้อมูล' },
+  { key: 'files',   ic: 'paperclip',   l: 'คัดลอกไฟล์แนบและคีย์เข้ารหัส' },
+  { key: 'finish',  ic: 'checkCircle', l: 'ปรับโครงสร้างฐานข้อมูลและเก็บกวาด' },
+];
+
+function MxImportOverlay({ step, sub, failed, error, done, result, elapsed, onRetry, onAbort, onLogin }) {
+  const cur = MX_STEPS[Math.min(step, MX_STEPS.length - 1)];
+  const pct = done ? 100 : Math.round(((step + (sub ? sub.frac : 0)) / MX_STEPS.length) * 100);
+  const state = failed ? 'fail' : done ? 'done' : 'run';
+  return (
+    <div className="su-overlay" role="dialog" aria-modal="true" aria-live="polite">
+      <div className={"su-panel su-" + state}>
+        <div className="su-hero">
+          <div className="su-orbit">
+            <span className="su-ring"/>
+            <span className="su-dot su-dot-a"/><span className="su-dot su-dot-b"/><span className="su-dot su-dot-c"/>
+            <div className="su-core" key={state + step}>
+              <Icon name={failed ? 'x' : done ? 'check' : cur.ic} style={{width:34,height:34}}/>
+            </div>
+          </div>
+          <h3 style={{margin:'18px 0 4px',fontSize:18}}>{failed ? 'นำเข้าไม่สำเร็จ' : done ? 'ย้ายข้อมูลเรียบร้อย' : 'กำลังนำเข้าข้อมูล…'}</h3>
+          <div className="muted sm">
+            {failed ? 'หยุดที่ขั้นตอน “' + cur.l + '”'
+              : done ? 'ข้อมูลจากเครื่องเดิมพร้อมใช้งานแล้ว'
+              : cur.l + (sub && sub.text ? ' · ' + sub.text : '') + ' · ' + elapsed + ' วินาที'}
+          </div>
+        </div>
+
+        <div className="su-bar"><div className={"su-bar-fill" + (state === 'run' ? ' su-striped' : '')} style={{width: Math.max(pct, 3) + '%'}}/></div>
+        <div className="vcenter between tiny faint tnum" style={{marginTop:4}}>
+          <span>{done ? 'เสร็จสิ้น' : 'ขั้นตอน ' + (Math.min(step, MX_STEPS.length - 1) + 1) + ' / ' + MX_STEPS.length}</span><span>{pct}%</span>
+        </div>
+
+        <ol className="su-steps">
+          {MX_STEPS.map((s, i) => {
+            const st = done || i < step ? 'ok' : i === step ? (failed ? 'err' : 'active') : 'wait';
+            return (
+              <li key={s.key} className={"su-step su-step-" + st}>
+                <span className="su-step-ic">
+                  {st === 'ok' ? <Icon name="check" style={{width:14,height:14}}/>
+                    : st === 'err' ? <Icon name="x" style={{width:14,height:14}}/>
+                    : st === 'active' ? <span className="su-spin"/> : <span className="su-wait"/>}
+                </span>
+                <span style={{flex:1}}>{s.l}</span>
+                {st === 'active' && sub && sub.text && <span className="tiny tnum muted">{sub.text}</span>}
+              </li>
+            );
+          })}
+        </ol>
+
+        {done && result && (
+          <div className="notice notice-ok su-pop" style={{marginTop:12}}>
+            <Icon name="checkCircle"/>
+            <div className="sm">บัญชีผู้ใช้เปลี่ยนเป็นของเครื่องเดิมแล้ว — <b>กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้/รหัสผ่านจากเครื่องเดิม</b>
+              <div className="tiny" style={{marginTop:4}}>ข้อมูลเดิมของเครื่องนี้สำรองไว้ที่ <code>{result.backup}</code></div>
+              {result.skipped && result.skipped.length > 0 && <div className="tiny" style={{marginTop:4}}>ข้ามไฟล์ {result.skipped.length} รายการ (ชื่อไม่ปลอดภัย/.htaccess)</div>}
+            </div>
+          </div>
+        )}
+        {failed && error && (
+          <div className="notice notice-err" style={{marginTop:12}}>
+            <Icon name="alert"/>
+            <div style={{minWidth:0}}>
+              <b style={{wordBreak:'break-word'}}>{error.message}</b>
+              {error.backup && <div className="sm" style={{marginTop:4}}>ข้อมูลเดิมของเครื่องนี้สำรองไว้ที่ <code>{error.backup}</code>
+                — กู้คืนได้ด้วย <code>gunzip -c {error.backup.split('/').pop()} | mysql -u &lt;user&gt; -p &lt;ฐานข้อมูล&gt;</code></div>}
+              <div className="tiny" style={{marginTop:4}}>กด “ลองอีกครั้ง” เพื่อทำต่อจากจุดที่ค้าง (ไม่เริ่มใหม่ทั้งหมด)</div>
+            </div>
+          </div>
+        )}
+
+        {!done && !failed && <div className="tiny faint" style={{marginTop:14,textAlign:'center'}}>กรุณาอย่าปิดหรือรีเฟรชหน้านี้จนกว่าจะเสร็จ</div>}
+        {(failed || done) && (
+          <div className="vcenter" style={{justifyContent:'flex-end',gap:8,marginTop:14}}>
+            {failed && <button className="btn btn-ghost" onClick={onAbort}>ยกเลิกงาน</button>}
+            {failed && <button className="btn btn-primary" onClick={onRetry}><Icon name="refresh" style={{width:15,height:15}}/> ลองอีกครั้ง</button>}
+            {done && <button className="btn btn-primary" onClick={onLogin}><Icon name="lock" style={{width:15,height:15}}/> ไปหน้าเข้าสู่ระบบ</button>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MigrateImportCard() {
+  const [env, setEnv]       = React.useState(null);
+  const [file, setFile]     = React.useState(null);
+  const [up, setUp]         = React.useState(null);     // {sent, size, speed}
+  const [uploading, setUploading] = React.useState(false);
+  const [info, setInfo]     = React.useState(null);     // ผลตรวจไฟล์
+  const [err, setErr]       = React.useState('');
+  const [pw, setPw]         = React.useState('');
+  const [confirmTxt, setConfirmTxt] = React.useState('');
+  const [run, setRun]       = React.useState(null);
+  const [elapsed, setElapsed] = React.useState(0);
+  const stopRef  = React.useRef(false);
+  const tokenRef = React.useRef(null);
+  const fileRef  = React.useRef(null);
+
+  React.useEffect(() => { mxCall().then(setEnv).catch(e => setErr(e.message)); return () => { stopRef.current = true; }; }, []);
+
+  const running = run && !run.failed && !run.done;
+  React.useEffect(() => {
+    if (!running && !uploading) return;
+    const t0 = Date.now(); setElapsed(0);
+    const iv = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 500);
+    const warn = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => { clearInterval(iv); window.removeEventListener('beforeunload', warn); };
+  }, [running, uploading]);
+
+  /* อัปโหลดเป็นก้อน — ก้อนใหญ่เกิน (413) จะลดขนาดลงครึ่งหนึ่งแล้วลองใหม่ · ขัดข้องชั่วคราวลองซ้ำ 3 ครั้ง */
+  const upload = async () => {
+    if (!file) return;
+    setErr(''); setInfo(null); setUploading(true); stopRef.current = false;
+    try {
+      const init = await mxCall('upload_init', { name: file.name, size: file.size });
+      let size = init.chunk_size, off = 0, fails = 0;
+      const t0 = Date.now();
+      while (off < file.size) {
+        if (stopRef.current) throw new Error('ยกเลิกการอัปโหลดแล้ว');
+        try {
+          const r = await mxCall('chunk&offset=' + off, null, file.slice(off, off + size));
+          off = r.received; fails = 0;
+        } catch (e) {
+          if (e.status === 413 && size > 128 * 1024) { size = Math.floor(size / 2); continue; }
+          if (e.status === 409 && e.data && typeof e.data.received === 'number') { off = e.data.received; continue; }
+          if (++fails > 3) throw e;
+          await new Promise(r => setTimeout(r, 1500 * fails));
+          continue;
+        }
+        const sec = Math.max(0.5, (Date.now() - t0) / 1000);
+        setUp({ sent: off, size: file.size, speed: off / sec });
+      }
+      setInfo(await mxCall('inspect'));
+    } catch (e) { setErr(e.message); }
+    setUploading(false);
+  };
+
+  const cancelUpload = async () => {
+    stopRef.current = true;
+    await mxCall('cancel').catch(() => {});
+    setFile(null); setUp(null); setInfo(null); setUploading(false);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const ACTIONS = ['backup', 'extract', 'db', 'files', 'finish'];
+  const runFrom = async (startStep) => {
+    const r = { step: startStep, sub: null, failed: false, error: null, done: false, result: null };
+    const set = () => setRun({ ...r });
+    set();
+    try {
+      for (let s = startStep; s < ACTIONS.length; s++) {
+        r.step = s; r.sub = null; set();
+        const a = ACTIONS[s];
+        if (a === 'db' || a === 'files') {
+          for (;;) {
+            const x = await mxCall(a, { token: tokenRef.current });
+            r.sub = a === 'db'
+              ? { frac: x.size ? x.offset / x.size : 1, text: Math.round((x.size ? x.offset / x.size : 1) * 100) + '%' }
+              : { frac: x.total ? x.index / x.total : 1, text: x.index.toLocaleString() + ' / ' + x.total.toLocaleString() + ' ไฟล์' };
+            set();
+            if (x.done) break;
+          }
+        } else {
+          const x = await mxCall(a, { token: tokenRef.current });
+          if (a === 'finish') r.result = x;
+          await new Promise(res => setTimeout(res, 300));
+        }
+      }
+      r.done = true; r.sub = null; set();
+    } catch (e) {
+      r.failed = true; r.error = { message: e.message, backup: e.data && e.data.backup }; set();
+    }
+  };
+
+  const begin = async () => {
+    setErr('');
+    if (confirmTxt.trim() !== 'ยืนยัน') { setErr('กรุณาพิมพ์คำว่า “ยืนยัน”'); return; }
+    if (!confirm('ข้อมูลทั้งหมดในเครื่องนี้ (ผู้ใช้ สำนวน ไฟล์แนบ การตั้งค่า) จะถูกแทนที่ด้วยข้อมูลจากไฟล์นี้\n\nระบบจะสำรองข้อมูลปัจจุบันไว้ก่อน · ดำเนินการต่อ?')) return;
+    try {
+      const b = await mxCall('begin', { password: pw, confirm: confirmTxt });
+      tokenRef.current = b.token; setPw(''); setConfirmTxt('');
+      window.__SESSION_REVOKED__ = true;   // ระหว่างนำเข้า ตารางเซสชันถูกแทนที่ — ไม่ให้หน้าอื่นเด้งออกจากระบบกลางทาง
+      runFrom(0);
+    } catch (e) { setErr(e.message); }
+  };
+
+  const abort = async () => {
+    if (!confirm('ยกเลิกงานนำเข้านี้? ข้อมูลที่นำเข้าไปแล้วบางส่วนจะยังอยู่ — ใช้ไฟล์สำรองหากต้องการย้อนกลับ')) return;
+    await mxCall('abort', { token: tokenRef.current }).catch(() => {});
+    window.location.reload();
+  };
+
+  const m = info && info.manifest;
+  const pct = up ? Math.floor(up.sent / up.size * 100) : 0;
+  return (
+    <>
+      {run && <MxImportOverlay {...run} elapsed={elapsed} onRetry={() => runFrom(run.step)} onAbort={abort}
+        onLogin={() => window.location.reload()}/>}
+      <div className="card card-pad" style={{maxWidth:760,marginTop:16}}>
+        <div className="vcenter" style={{gap:8,marginBottom:12}}>
+          <Icon name="upload" style={{width:18,height:18,color:'var(--maroon)'}}/>
+          <h3 style={{fontSize:15,margin:0}}>นำเข้าข้อมูลจากเครื่องเดิม</h3>
+        </div>
+        <div className="sm muted" style={{marginBottom:12}}>
+          ใช้บนเครื่องใหม่ที่ติดตั้งระบบเสร็จแล้ว (ผ่าน install.php) — เลือกไฟล์ .zip ที่ส่งออกจากเครื่องเดิม
+          {env && env.disk_free ? <span className="faint"> · พื้นที่ว่างบนดิสก์ {mxSize(env.disk_free)}</span> : null}
+        </div>
+        {env && env.job_active && (
+          <div className="notice notice-warn" style={{marginBottom:12}}><Icon name="alert"/>
+            <div className="sm">มีงานนำเข้าที่ยังไม่เสร็จค้างอยู่ (หมดอายุใน 2 ชั่วโมงหลังเริ่ม)</div></div>
+        )}
+
+        {!info && (
+          <div className="vcenter" style={{gap:8,flexWrap:'wrap'}}>
+            <input ref={fileRef} type="file" accept=".zip,application/zip" disabled={uploading}
+              onChange={e => { setFile(e.target.files[0] || null); setUp(null); setErr(''); }}/>
+            <button className="btn btn-primary" disabled={!file || uploading} onClick={upload}>
+              <Icon name="upload" style={{width:15,height:15}}/> {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดและตรวจไฟล์'}
+            </button>
+            {uploading && <button className="btn btn-ghost" onClick={cancelUpload}>ยกเลิก</button>}
+          </div>
+        )}
+
+        {up && !info && (
+          <div className="mx-status" style={{display:'block'}}>
+            <div className="vcenter between sm" style={{marginBottom:6}}>
+              <b>{pct < 100 ? 'กำลังอัปโหลด ' + file.name : 'อัปโหลดครบแล้ว — กำลังตรวจไฟล์…'}</b>
+              <span className="tnum">{pct}%</span>
+            </div>
+            <div className="su-bar" style={{marginTop:0}}><div className={"su-bar-fill" + (uploading ? ' su-striped' : '')} style={{width: Math.max(pct, 2) + '%'}}/></div>
+            <div className="tiny faint tnum" style={{marginTop:4}}>{mxSize(up.sent)} / {mxSize(up.size)} · {mxSize(Math.round(up.speed))}/วินาที
+              {up.speed > 0 && pct < 100 && ' · เหลือประมาณ ' + Math.ceil((up.size - up.sent) / up.speed) + ' วินาที'}</div>
+          </div>
+        )}
+
+        {err && <div className="notice notice-err" style={{margin:'12px 0'}}><Icon name="alert"/><div>{err}</div></div>}
+
+        {info && (
+          <div className="fade-in">
+            <table className="tbl" style={{marginBottom:12}}><tbody>
+              <tr><td className="muted" style={{width:200}}>ไฟล์</td><td className="sm" style={{wordBreak:'break-all'}}>{file ? file.name : '—'} <span className="badge badge-ok su-pop" style={{marginLeft:6}}>ตรวจแล้ว ถูกต้อง</span></td></tr>
+              <tr><td className="muted">ส่งออกจาก</td><td className="sm">{m.source_host || '—'} · {suDate(m.exported_at)} · {m.exported_by || '—'}</td></tr>
+              <tr><td className="muted">ฐานข้อมูล</td><td className="tnum sm">{m.database.tables} ตาราง · {Number(m.database.rows).toLocaleString()} แถว · SQL {mxSize(info.sql_bytes)}</td></tr>
+              <tr><td className="muted">ไฟล์แนบ</td><td className="tnum sm">{info.files.toLocaleString()} ไฟล์ · {mxSize(info.file_bytes)}</td></tr>
+              <tr><td className="muted">คีย์เข้ารหัส</td><td className="sm">{info.has_key ? 'มี (จะติดตั้งให้ — คีย์เดิมของเครื่องนี้ถ้ามีจะถูกเก็บเป็น .bak)' : <span className="faint">ไม่มีในไฟล์ — ต้องตั้งค่า AI / ลายเซ็นใหม่</span>}</td></tr>
+              {m.git_commit && <tr><td className="muted">เวอร์ชันโค้ดต้นทาง</td><td className="tnum sm"><code>{String(m.git_commit).slice(0, 7)}</code> <span className="tiny faint">— ถ้าเครื่องนี้ใหม่กว่า ระบบจะปรับโครงสร้างฐานข้อมูลให้หลังนำเข้า</span></td></tr>}
+            </tbody></table>
+
+            <div className="notice notice-err" style={{marginBottom:12}}>
+              <Icon name="alert"/>
+              <div className="sm"><b>ข้อมูลทั้งหมดในเครื่องนี้จะถูกแทนที่</b> — ผู้ใช้ สำนวน ไฟล์แนบ และการตั้งค่า จะเป็นของเครื่องเดิมทั้งหมด
+                ระบบจะสำรองฐานข้อมูลปัจจุบันไว้ใน <code>data/migrate/</code> ก่อน · หลังนำเข้าต้องเข้าสู่ระบบใหม่ด้วยบัญชีของเครื่องเดิม</div>
+            </div>
+            <div className="vcenter" style={{gap:12,flexWrap:'wrap',alignItems:'flex-end'}}>
+              <div className="field" style={{margin:0,flex:'1 1 200px'}}>
+                <label>รหัสผ่าน admin (ของเครื่องนี้)</label>
+                <input className="input" type="password" autoComplete="current-password" value={pw} onChange={e => setPw(e.target.value)}/>
+              </div>
+              <div className="field" style={{margin:0,flex:'1 1 200px'}}>
+                <label>พิมพ์คำว่า <b>ยืนยัน</b></label>
+                <input className="input" value={confirmTxt} onChange={e => setConfirmTxt(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') begin(); }}/>
+              </div>
+            </div>
+            <div className="vcenter" style={{justifyContent:'flex-end',gap:8,marginTop:12}}>
+              <button className="btn btn-ghost" onClick={cancelUpload}>ยกเลิก / เลือกไฟล์ใหม่</button>
+              <button className="btn btn-primary" disabled={!pw || confirmTxt.trim() !== 'ยืนยัน'} onClick={begin}>
+                <Icon name="database" style={{width:15,height:15}}/> นำเข้าและแทนที่ข้อมูล
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+Object.assign(window, { RoleLabelsPage, SystemSettingsPage, TestDataPage, BackupPage, MigrateExportPage, MigrateImportCard });
