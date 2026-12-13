@@ -565,6 +565,7 @@ function promptFileUnlock() {
 async function ensureFileUnlocked(url) {
   const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'check=1', { credentials: 'same-origin' });
   const j = await res.json().catch(() => ({}));
+  if (res.status === 403 && j.code === 'no_access') { alert(j.error); return false; }
   return res.ok && j.need_unlock ? promptFileUnlock() : true;   // ข้อผิดพลาดอื่นให้ file.php แสดงเองตอนเปิด
 }
 /* ลิงก์ไปยัง api/file.php ทุกจุดในระบบ (ดาวน์โหลด / เปิดแท็บใหม่) ผ่านการตรวจนี้อัตโนมัติ */

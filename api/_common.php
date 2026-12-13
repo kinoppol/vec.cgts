@@ -240,6 +240,43 @@ function notify_role(PDO $db, string $role, ?string $caseId, string $type, strin
         foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $uid) notify_user($db, $uid, $caseId, $type, $title, $body);
     } catch (Throwable) {}
 }
+/** บทบาทที่เห็นสำนวนทุกเรื่อง (หัวหน้าธุรการสืบค้นได้ทุกเรื่องในคลังสำนวน) — บทบาทอื่นเห็นเฉพาะเรื่องที่เกี่ยวข้อง */
+const CASE_ALL_ROLES = ['admin', 'dir_admin', 'secretary', 'deputy_secretary', 'head_secretary', ...DIR_LEGAL_ROLES];
+
+/**
+ * ผู้ใช้เข้าถึงสำนวนนี้ได้หรือไม่ — ใช้กับการเปิดไฟล์และการแก้ไขสำนวน
+ * เห็นเมื่อเป็น: ผู้ลงทะเบียน · ผู้รับผิดชอบ · นิติกร · ผู้ได้รับงานย่อย/ได้รับมอบหมายตามข้อเสนอ
+ *   · ผู้ที่เรื่องเคยแจ้งเตือนถึง (รวมผู้รับผิดชอบเดิม) · ผู้ถูกขอให้ลงนาม · ผู้เห็นเรื่องหลักของเรื่องย่อยนี้
+ * ไม่นับ audit_log / completed_by / proposed_officer เพราะผู้ใช้ทำให้เกิดขึ้นเองได้
+ */
+function case_can_access(PDO $db, array $auth, string $caseId, bool $viaParent = true): bool {
+    if (in_array($auth['role'] ?? '', CASE_ALL_ROLES, true)) return true;
+    $uid = (int)$auth['id'];
+    $hit = function (string $sql, array $p) use ($db): bool {
+        try { $s = $db->prepare($sql); $s->execute($p); return (bool)$s->fetchColumn(); }
+        catch (PDOException) { return false; }   // ตาราง/คอลัมน์ยังไม่ migrate
+    };
+    if ($hit('SELECT 1 FROM cases WHERE id = ? AND created_by = ?', [$caseId, $uid])) return true;
+    $o = $db->prepare('SELECT officer_id FROM users WHERE id = ?');
+    $o->execute([$uid]);
+    $oid = (string)($o->fetchColumn() ?: '');
+    if ($oid !== '' && (
+        $hit('SELECT 1 FROM cases WHERE id = ? AND assignee_id = ?', [$caseId, $oid])
+        || $hit('SELECT 1 FROM cases WHERE id = ? AND lawyer_id = ?', [$caseId, $oid])
+        || $hit('SELECT 1 FROM case_tasks WHERE case_id = ? AND officer_id = ? LIMIT 1', [$caseId, $oid])
+        || $hit('SELECT 1 FROM case_task_proposals WHERE case_id = ? AND final_officer = ? LIMIT 1', [$caseId, $oid]))) return true;
+    if ($hit("SELECT 1 FROM notifications WHERE case_id = ? AND user_id = ? AND notif_type NOT IN ('circular','delegate') LIMIT 1", [$caseId, $uid])) return true;
+    if ($hit('SELECT 1 FROM sign_request_steps s JOIN sign_requests r ON r.id = s.request_id WHERE r.case_id = ? AND s.user_id = ? LIMIT 1', [$caseId, $uid])) return true;
+    if ($viaParent) {
+        try {
+            $q = $db->prepare('SELECT parent_case_id FROM cases WHERE id = ?');
+            $q->execute([$caseId]);
+            $parent = (string)($q->fetchColumn() ?: '');
+            if ($parent !== '') return case_can_access($db, $auth, $parent, false);
+        } catch (PDOException) {}
+    }
+    return false;
+}
 /** ชื่อเรื่องแบบสั้นสำหรับหัวข้อแจ้งเตือน */
 function case_subject_short(PDO $db, string $caseId, int $len = 60): string {
     try {

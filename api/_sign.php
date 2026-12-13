@@ -19,6 +19,7 @@ function sign_phase2_ready(PDO $db): bool {
 
 /** นิติกร/เจ้าหน้าที่ (officer, secretary) เข้าถึงได้เฉพาะเรื่องที่ตนเป็นผู้รับผิดชอบหรือนิติกร — บทบาทอื่นเห็นทุกเรื่อง */
 function sign_can_access_case(PDO $db, array $auth, string $caseId): bool {
+    if (!case_can_access($db, $auth, $caseId)) return false;   // กันธุรการที่ไม่เกี่ยวข้องสร้างคำขอลงนามให้ตัวเองเพื่อเปิดไฟล์
     if (!in_array($auth['role'] ?? '', ['officer', 'secretary'], true)) return true;
     $o = $db->prepare("SELECT officer_id FROM users WHERE id = ?");
     $o->execute([(int)$auth['id']]);

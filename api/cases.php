@@ -578,7 +578,7 @@ if ($method === 'GET') {
             "SELECT p.case_id, 'reviewed', p.reviewed_at FROM case_task_proposals p WHERE p.reviewed_by = ?",
             "SELECT t.case_id, 'task', COALESCE(t.completed_at, t.created_at) FROM case_tasks t WHERE t.completed_by = ?",
             "SELECT a.target_id, 'acted', a.created_at FROM audit_log a
-              WHERE a.user_id = ? AND a.action NOT IN ('view_case','file_download','ai_chat','ai_form_assist') AND a.target_id IS NOT NULL",
+              WHERE a.user_id = ? AND a.action NOT IN ('view_case','file_download','file_denied','vault_error','ai_chat','ai_form_assist') AND a.target_id IS NOT NULL",
         ];
         $hp = [$uid, $uid, $uid, $uid, $uid, $uid];
         if ($oid !== '') {
@@ -944,6 +944,8 @@ if ($method === 'PATCH') {
     $body = json_decode(file_get_contents('php://input'), true) ?? [];
 
     if (!$id) err('ต้องระบุ id');
+    // กันเจ้าหน้าที่ที่ไม่เกี่ยวข้องแก้ไข (รวมถึงมอบหมายเรื่องให้ตัวเองเพื่อเปิดไฟล์)
+    if (!case_can_access($db, $auth, (string)$id)) err('ท่านไม่มีสิทธิ์แก้ไขสำนวนนี้', 403);
 
     // SLA เฉพาะเรื่อง {step_key: วัน|null} — null/ว่าง/เท่าค่าระบบ = กลับไปใช้ค่าเริ่มต้น
     if (array_key_exists('sla_override', $body)) {
