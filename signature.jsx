@@ -645,6 +645,7 @@ function SignFileModal({ file, currentUser, onClose, onDone, prior = [], request
   const lastPrior = prior.length ? prior[prior.length - 1] : null;
   const [stamp, setStamp] = useState(null);       // { url, aspect }
   const [docState, setDocState] = useState({ loading: true });
+  const [pdfaIssues, setPdfaIssues] = useState(null);   // เหตุที่คงไฟล์เดิมเป็น PDF/A-3 ไม่ได้ ([] = คงได้)
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const bytesRef = useRef(null);
@@ -693,6 +694,13 @@ function SignFileModal({ file, currentUser, onClose, onDone, prior = [], request
           pdfRef.current = pdf; setNumPages(pdf.numPages);
           // เริ่มที่หน้าที่มีผู้ลงนามก่อนหน้า ถ้าไม่มี → หน้าสุดท้าย (ตำแหน่งลงนามที่พบบ่อย)
           setPage(lastPrior && lastPrior.page >= 1 && lastPrior.page <= pdf.numPages ? lastPrior.page : pdf.numPages);
+          // ตรวจล่วงหน้าว่าฉบับลงนาม (PDF/A-3) จะคงข้อความเดิมหรือต้องแปลงเป็นภาพ — แจ้งก่อนลงนาม
+          signLoadLib('pdflib').then(async PDFLib => {
+            const d = await PDFLib.PDFDocument.load(buf.slice(0));
+            signStripSigFields(d, PDFLib);
+            const iss = pdfaFixSource(d, PDFLib);
+            if (!dead) setPdfaIssues(iss);
+          }).catch(() => {});
         } else {
           const blobUrl = URL.createObjectURL(new Blob([buf]));
           imgRef.current = await signLoadImage(blobUrl);
@@ -796,6 +804,8 @@ function SignFileModal({ file, currentUser, onClose, onDone, prior = [], request
         let pdf;
         try { pdf = await PDFLib.PDFDocument.load(bytesRef.current.slice(0)); }
         catch (e) { throw new Error(/encrypt/i.test(e.message || '') ? 'ไฟล์ PDF นี้มีการเข้ารหัส — กรุณาปลดล็อกก่อนลงนาม' : 'อ่านไฟล์ PDF ไม่ได้'); }
+        signStripSigFields(pdf, PDFLib);
+        pdf = (await pdfaPrepare(pdf, PDFLib, pdfRef.current)).pdf;   // ฉบับลงนามเป็น PDF/A-3b เสมอ
         const pg = pdf.getPage(page - 1);
         const rot = (((pg.getRotation().angle || 0) % 360) + 360) % 360;
         const cb = pg.getCropBox();
@@ -809,11 +819,11 @@ function SignFileModal({ file, currentUser, onClose, onDone, prior = [], request
                   : { x: u1, y: ph - v1 - bh };
         const png = await pdf.embedPng(await new Promise(r => stampCv.toBlob(b => b.arrayBuffer().then(r), 'image/png')));
         pg.drawImage(png, { x: pos.x + cb.x, y: pos.y + cb.y, width: bw, height: bh, rotate: PDFLib.degrees(rot) });
-        signStripSigFields(pdf, PDFLib);
         if (dsigMode) signAddSigPlaceholder(pdf, PDFLib, page - 1, {
           name: name.trim() || currentUser?.display_name || '',
           reason: note.trim() ? note.trim().slice(0, 200) : 'ลงนามพร้อมข้อสั่งการ',
         });
+        pdfaFinalize(pdf, PDFLib, { title: String(file.n || '').replace(/\.pdf$/i, '') });
         blob = new Blob([await pdf.save({ useObjectStreams: !dsigMode, updateFieldAppearances: false })], { type: 'application/pdf' });
         outName = 'signed.pdf';
       } else {
@@ -881,7 +891,9 @@ function SignFileModal({ file, currentUser, onClose, onDone, prior = [], request
                           outline:'1.5px dashed var(--accent)',outlineOffset:2,background:'rgba(255,255,255,.12)'}}/>
               )}
             </div>
-            {!docState.loading && !docState.error && <span className="hint">ลากกล่องลงนามไปยังตำแหน่งที่ต้องการ</span>}
+            {!docState.loading && !docState.error && <span className="hint">ลากกล่องลงนามไปยังตำแหน่งที่ต้องการ{isPdf ? ' · ฉบับลงนามบันทึกเป็น PDF/A-3' : ''}</span>}
+            {pdfaIssues?.length > 0 && <div className="notice notice-warn" style={{width:'100%'}}><Icon name="alert"/><div className="sm">
+              ไฟล์ต้นทาง{pdfaIssues.join(' · ')} จึงคงข้อความเดิมตามมาตรฐาน PDF/A-3 ไม่ได้ — ฉบับลงนามจะแปลงทุกหน้าเป็นภาพ {PDFA_RASTER_DPI} dpi (ค้นหรือคัดลอกข้อความไม่ได้) ไฟล์ต้นฉบับยังอยู่ครบ</div></div>}
           </div>
 
           <div style={{display:'flex',flexDirection:'column',gap:12}}>

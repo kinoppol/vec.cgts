@@ -336,6 +336,7 @@ function DirAdminDashboard({ cases, officers, setView }) {
       <PageHead title={"ภาพรวมการดำเนินงาน — " + officeName()} sub="ภาพรวมผลการปฏิบัติงานของกลุ่มนิติการ ประจำปีงบประมาณ 2568">
         <button className="btn btn-outline" onClick={()=>setView && setView("reports")}><Icon name="chart" style={{width:16,height:16}}/> รายงานข้อมูลสถิติ</button>
       </PageHead>
+      {(window.__INITIAL_USER__ || {}).role === "admin" && <UploadLimitNotice onOpen={()=>setView("system-upload")} style={{marginBottom:18}}/>}
 
       <div className="grid" style={{gridTemplateColumns:"repeat(4,1fr)",marginBottom:22}}>
         <StatCard ic="layers" lbl="เรื่องรับเข้าทั้งหมด" num={total} sub="ปีงบประมาณ 2568" tone="maroon"/>

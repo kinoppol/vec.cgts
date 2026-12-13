@@ -9,7 +9,8 @@
  */
 
 const UPLOAD_DEFAULT_MB = 20;
-const UPLOAD_MAX_MB     = 500;
+const UPLOAD_MAX_MB     = 2048;
+const UPLOAD_RECOMMENDED_MB = 1024;   // ต่ำกว่านี้ → เตือนผู้ดูแลระบบ (หน้าภาพรวม / ตั้งค่าไฟล์อัปโหลด / check.php)
 
 /** แปลงค่าใน php.ini เช่น "8M", "2G" → ไบต์ (0 = ไม่จำกัด) */
 function upload_ini_bytes(string $v): int
@@ -80,6 +81,12 @@ function upload_limits_info(?PDO $db = null): array
         'effective_label' => upload_size_label($eff),
         'server_cap_bytes'=> $cap,
         'server_cap_label'=> $cap > 0 ? upload_size_label($cap) : 'ไม่จำกัด',
+        'recommended_mb'  => UPLOAD_RECOMMENDED_MB,
+        'below_recommended' => $eff < UPLOAD_RECOMMENDED_MB * 1048576,
+        'server_below'    => $cap > 0 && $cap < UPLOAD_RECOMMENDED_MB * 1048576,
+        'ini_upload_max'  => (string)ini_get('upload_max_filesize'),
+        'ini_post_max'    => (string)ini_get('post_max_size'),
+        'ini_file'        => basename((string)(php_ini_loaded_file() ?: 'php.ini')),
     ];
 }
 

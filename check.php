@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/timezone.php';
+require_once __DIR__ . '/api/_upload.php';
 cgts_db_tz();
 header('Content-Type: text/html; charset=utf-8');
 ?><!DOCTYPE html><html><head><meta charset="utf-8">
@@ -18,6 +19,13 @@ SAPI: <?= PHP_SAPI ?><br>
 HTTPS: <?= ($_SERVER['HTTPS'] ?? 'not set') ?><br>
 PHP_SELF: <?= $_SERVER['PHP_SELF'] ?><br>
 APP_BASE would be: <b><?= rtrim(dirname($_SERVER['PHP_SELF']), '/\\') ?></b><br>
+
+<?php $up = upload_limits_info(); ?>
+Upload limit: <b><?= htmlspecialchars($up['effective_label']) ?></b>
+(upload_max_filesize=<?= htmlspecialchars($up['ini_upload_max']) ?>, post_max_size=<?= htmlspecialchars($up['ini_post_max']) ?>, ตั้งค่าระบบ=<?= $up['setting_mb'] ?> MB)
+<?= $up['below_recommended']
+    ? '<span class="warn">⚠ ต่ำกว่าที่แนะนำ ' . $up['recommended_mb'] . ' MB — เพิ่ม upload_max_filesize / post_max_size ใน php.ini และค่าที่ ตั้งค่าระบบ → ไฟล์อัปโหลด</span>'
+    : '<span class="ok">✓</span>' ?><br>
 
 <h2>2. Database Connection</h2>
 <?php

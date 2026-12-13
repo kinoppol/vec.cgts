@@ -1770,17 +1770,10 @@ function reportThaiDate(iso) {
   return d.toLocaleDateString('th-TH', { day:'numeric', month:'long', year:'numeric' });
 }
 
-/* ---- เปิดหน้าต่างพิมพ์รายงาน A4 1 หน้า ---- */
-function printReportA4(title, bodyHtml) {
-  const today = new Date().toLocaleDateString('th-TH', { day:'numeric', month:'long', year:'numeric' });
-  const w = window.open('', '_blank', 'width=900,height=1000');
-  if (!w) { alert('กรุณาอนุญาต popup เพื่อพิมพ์รายงาน'); return; }
-  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${title}</title>
-  <style>
-    @page { size: A4 portrait; margin: 16mm 16mm 14mm; }
+/* ---- รูปแบบรายงาน A4 (ใช้ร่วมกันระหว่างพิมพ์และ PDF/A-3) ---- */
+const REPORT_CSS = `
     * { box-sizing: border-box; }
     body { font-family: "TH Sarabun New","Sarabun","Tahoma",sans-serif; color:#1a1a1a; margin:0; font-size:13px; line-height:1.5; }
-    .wm { position:fixed; top:42%; left:50%; transform:translate(-50%,-50%) rotate(-30deg); font-size:120px; color:rgba(122,30,46,.06); font-weight:700; z-index:0; pointer-events:none; }
     .hd { text-align:center; border-bottom:2px solid #7a1e2e; padding-bottom:10px; margin-bottom:14px; position:relative; z-index:1; }
     .hd h1 { font-size:20px; margin:0; color:#7a1e2e; }
     .hd .sub { font-size:13px; color:#444; margin-top:2px; }
@@ -1794,18 +1787,41 @@ function printReportA4(title, bodyHtml) {
     .kpi { flex:1; border:1px solid #ddd; border-radius:6px; padding:8px 10px; text-align:center; }
     .kpi .n { font-size:22px; font-weight:700; color:#7a1e2e; }
     .kpi .l { font-size:11px; color:#666; }
-    .ft { position:fixed; bottom:6mm; left:16mm; right:16mm; font-size:10px; color:#999; display:flex; justify-content:space-between; border-top:1px solid #eee; padding-top:4px; }
     .pill { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px; }
     .g{background:#e6f4ea;color:#1a7f37}.a{background:#fdf2e0;color:#9a6700}.r{background:#fbe9e9;color:#b42318}
+`;
+const reportToday = () => new Date().toLocaleDateString('th-TH', { day:'numeric', month:'long', year:'numeric' });
+const reportBodyHtml = (title, bodyHtml) => `
+    <div class="hd"><h1>สำนักงานคณะกรรมการการอาชีวศึกษา</h1><div class="sub">งานนิติการ — ${title}</div></div>
+    <div class="meta"><span>วันที่ออกรายงาน: ${reportToday()}</span><span>เอกสารภายใน</span></div>
+    ${bodyHtml}`;
+
+/* ---- เปิดหน้าต่างพิมพ์รายงาน A4 1 หน้า ---- */
+function printReportA4(title, bodyHtml) {
+  const w = window.open('', '_blank', 'width=900,height=1000');
+  if (!w) { alert('กรุณาอนุญาต popup เพื่อพิมพ์รายงาน'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${title}</title>
+  <style>
+    @page { size: A4 portrait; margin: 16mm 16mm 14mm; }${REPORT_CSS}
+    .wm { position:fixed; top:42%; left:50%; transform:translate(-50%,-50%) rotate(-30deg); font-size:120px; color:rgba(122,30,46,.06); font-weight:700; z-index:0; pointer-events:none; }
+    .ft { position:fixed; bottom:6mm; left:16mm; right:16mm; font-size:10px; color:#999; display:flex; justify-content:space-between; border-top:1px solid #eee; padding-top:4px; }
   </style></head><body>
     <div class="wm">สำเนา</div>
-    <div class="hd"><h1>สำนักงานคณะกรรมการการอาชีวศึกษา</h1><div class="sub">งานนิติการ — ${title}</div></div>
-    <div class="meta"><span>วันที่ออกรายงาน: ${today}</span><span>เอกสารภายใน</span></div>
-    ${bodyHtml}
-    <div class="ft"><span>ระบบบริหารงานนิติการ สอศ.</span><span>${title} · ${today}</span></div>
+    ${reportBodyHtml(title, bodyHtml)}
+    <div class="ft"><span>ระบบบริหารงานนิติการ สอศ.</span><span>${title} · ${reportToday()}</span></div>
     <script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>
   </body></html>`);
   w.document.close();
+}
+
+/* ---- ดาวน์โหลดรายงานเป็น PDF/A-3b ---- */
+async function downloadReportPdf(title, bodyHtml) {
+  const bytes = await pdfaFromHtml({ title, css: REPORT_CSS, body: reportBodyHtml(title, bodyHtml), watermark: 'สำเนา',
+    footLeft: 'ระบบบริหารงานนิติการ สอศ.', footRight: `${title} · ${reportToday()}` });
+  const url = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `${title} ${reportToday()}.pdf`; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
 }
 
 /* ---- ดาวน์โหลด CSV ---- */
@@ -1825,6 +1841,12 @@ function ReportCenter({ role }) {
   const [cases, setCases] = useState(null);
   const [audit, setAudit] = useState(null);
   const [err, setErr] = useState('');
+  const [making, setMaking] = useState(null);   // ลำดับรายงานที่กำลังสร้าง PDF
+  const makePdf = async (i, r) => {
+    setErr(''); setMaking(i);
+    try { await downloadReportPdf(r.t, r.html()); } catch (e) { setErr(e.message || 'สร้าง PDF ไม่สำเร็จ'); }
+    setMaking(null);
+  };
 
   useEffect(() => {
     api.getCases().then(setCases).catch(e=>setErr(e.message));
@@ -1970,7 +1992,7 @@ function ReportCenter({ role }) {
 
   return (
     <div className="fade-in">
-      <PageHead title={["dir_admin","secretary","deputy_secretary"].includes(role)?"รายงานผู้บริหาร":"ศูนย์รายงาน"} sub="ออกรายงานราชการ พร้อมหัวกระดาษ ลายน้ำ 'สำเนา' พิมพ์ลงกระดาษ A4 ได้ 1 หน้า"/>
+      <PageHead title={["dir_admin","secretary","deputy_secretary"].includes(role)?"รายงานผู้บริหาร":"ศูนย์รายงาน"} sub="ออกรายงานราชการ พร้อมหัวกระดาษ ลายน้ำ 'สำเนา' ดาวน์โหลดเป็น PDF/A-3 หรือพิมพ์ลงกระดาษ A4"/>
       {err && <div className="notice notice-danger" style={{marginBottom:12}}>{err}</div>}
       <div className="grid" style={{gridTemplateColumns:"repeat(2,1fr)"}}>
         {reports.map((r,i) => (
@@ -1980,10 +2002,12 @@ function ReportCenter({ role }) {
               <h3 style={{fontSize:16}}>{r.t}</h3>
               <p className="muted sm" style={{margin:"6px 0 14px"}}>{r.d}</p>
               <div className="row" style={{gap:8}}>
-                <button className="btn btn-outline btn-sm" disabled={!ready}
-                  onClick={()=>printReportA4(r.t, r.html())}>
-                  <Icon name="download" style={{width:15,height:15}}/> {ready?'พิมพ์ / PDF':'กำลังโหลด…'}
+                <button className="btn btn-outline btn-sm" disabled={!ready || making !== null} title="ดาวน์โหลด PDF ตามมาตรฐาน PDF/A-3 (ISO 19005-3)"
+                  onClick={()=>makePdf(i, r)}>
+                  <Icon name="download" style={{width:15,height:15}}/> {!ready?'กำลังโหลด…':making===i?'กำลังสร้าง…':'PDF/A-3'}
                 </button>
+                <button className="btn btn-outline btn-sm" disabled={!ready}
+                  onClick={()=>printReportA4(r.t, r.html())}>พิมพ์</button>
                 {r.csv && <button className="btn btn-outline btn-sm" disabled={!ready}
                   onClick={()=>downloadCSV(r.t+'.csv', r.csv())}>
                   <Icon name="download" style={{width:15,height:15}}/> CSV

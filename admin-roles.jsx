@@ -570,6 +570,28 @@ const SETTINGS_TABS = [
   { id: 'update',   label: 'อัปเดตระบบ',          icon: 'refresh' },
 ];
 
+/* เตือนผู้ดูแลระบบเมื่อขนาดไฟล์อัปโหลดที่มีผลจริงต่ำกว่าที่แนะนำ (1024 MB) — onOpen: ไปหน้าตั้งค่า */
+function UploadLimitNotice({ limits, onOpen, style }) {
+  const [own, setOwn] = React.useState(null);
+  React.useEffect(() => { if (!limits) api.getSettings().then(s => setOwn(s.upload_limits)).catch(() => {}); }, []);
+  const l = limits || own;
+  if (!l || !l.below_recommended) return null;
+  const settingLow = l.setting_mb < l.recommended_mb;
+  return (
+    <div className="notice notice-warn" style={{marginBottom:14,...style}}>
+      <Icon name="alert"/>
+      <div style={{flex:1}}>
+        <b>อัปโหลดไฟล์ได้สูงสุดเพียง {l.effective_label} ต่อไฟล์ — ต่ำกว่าที่แนะนำ {l.recommended_mb} MB</b>
+        <div className="sm" style={{marginTop:4}}>
+          {l.server_below && <div>• เซิร์ฟเวอร์: <code>upload_max_filesize = {l.ini_upload_max}</code>, <code>post_max_size = {l.ini_post_max}</code> — แก้ใน {l.ini_file} เป็น <code>1024M</code> และ <code>1100M</code> ขึ้นไป แล้วรีสตาร์ตเว็บเซิร์ฟเวอร์ (ถ้าใช้ nginx ให้เพิ่ม <code>client_max_body_size</code> ด้วย)</div>}
+          {settingLow && <div>• ตั้งค่าระบบ: กำหนดไว้ {l.setting_mb} MB — เพิ่มได้ที่ ตั้งค่าระบบ → ไฟล์อัปโหลด</div>}
+        </div>
+        {onOpen && <button className="btn btn-outline btn-sm" style={{marginTop:8}} onClick={onOpen}>ไปที่ตั้งค่าไฟล์อัปโหลด</button>}
+      </div>
+    </div>
+  );
+}
+
 /* tab: ส่วนที่จะแสดง — ส่งมาจากแท็บหลักของเมนู "ตั้งค่าระบบ" (แท็บชั้นเดียว ไม่มีแท็บซ้อนในหน้า) */
 function SystemSettingsPage({ tab: fixedTab }) {
   const [settings, setSettings] = React.useState(null);
@@ -661,13 +683,14 @@ function SystemSettingsPage({ tab: fixedTab }) {
         </div>
         </>}
         {tab === 'upload' && <>
+        <UploadLimitNotice limits={settings.upload_limits}/>
         <h3 style={{fontSize:15,marginBottom:16}}>ไฟล์อัปโหลด</h3>
         <div className="field">
           <label>ขนาดไฟล์อัปโหลดสูงสุด (ต่อไฟล์)</label>
           <div className="vcenter" style={{gap:8}}>
-            <input className="input" style={{width:90,fontWeight:600}} type="number" min="1" max="500"
-              value={maxUp} onChange={e=>setMaxUp(e.target.value.replace(/\D/g,'').slice(0,3))}/>
-            <span className="faint sm">MB (1–500, ค่าเริ่มต้น 20)</span>
+            <input className="input" style={{width:90,fontWeight:600}} type="number" min="1" max="2048"
+              value={maxUp} onChange={e=>setMaxUp(e.target.value.replace(/\D/g,'').slice(0,4))}/>
+            <span className="faint sm">MB (1–2048, ค่าเริ่มต้น 20, แนะนำ 1024 ขึ้นไป)</span>
           </div>
           <div className="faint tiny" style={{marginTop:4}}>
             ใช้กับไฟล์แนบเรื่องร้องเรียน เอกสารในสำนวน และไฟล์ที่ประชาชนแนบผ่านหน้ายื่นเรื่อง
@@ -1532,4 +1555,4 @@ function MigrateImportCard() {
   );
 }
 
-Object.assign(window, { RoleLabelsPage, SystemSettingsPage, TestDataPage, BackupPage, MigrateExportPage, MigrateImportCard });
+Object.assign(window, { RoleLabelsPage, SystemSettingsPage, TestDataPage, BackupPage, MigrateExportPage, MigrateImportCard, UploadLimitNotice });

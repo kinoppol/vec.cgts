@@ -55,7 +55,7 @@ Test accounts (password: `password`): `officer`, `dir_legal`, `dir_admin`
 `index.php` loads JSX files in this fixed order via `<script type="text/babel">`:
 
 ```
-data → ai-assistant → signature → public → admin-officer → admin-directors → admin-users →
+data → ai-assistant → pdfa → signature → public → admin-officer → admin-directors → admin-users →
 admin-sla → admin-roles → admin-officers → admin-lookup →
 admin-exec → admin-case-tasks → admin-calendar → admin-groups → app
 ```
@@ -116,6 +116,9 @@ The API enforces this: `GET /api/cases.php` filters rows server-side based on `$
 - `notifications` — in-app notifications; created on case assignment
 - `audit_log` — every view/create/update/delete action with user_id + IP
 
+### Upload limit warning
+- `UPLOAD_RECOMMENDED_MB` (1024) in `api/_upload.php`: when the effective limit (min of the setting, `upload_max_filesize`, `post_max_size`) is lower, admins see `UploadLimitNotice` on the dashboard and in ตั้งค่าระบบ → ไฟล์อัปโหลด, and `check.php` flags it.
+
 ### AI assistant (`ai-assistant.jsx`, `api/ai_chat.php`, `api/ai_providers.php`, `api/_ai.php`)
 - Admin configures LLM connections in ตั้งค่าระบบ → tab "ผู้ช่วย AI" (table `ai_providers`; OpenAI-compatible or Gemini via its `/v1beta/openai` endpoint). API keys are encrypted with `config/ai_secret.key` (auto-generated, gitignored) and never sent to the browser.
 - `api/ai_chat.php` only proxies to the LLM. **Tool calls run in the browser** (`aiRunTool` in `ai-assistant.jsx`) through the normal `api{}` wrappers, so every data access goes through `require_auth` and the user's role. Add new tools in both `ai_tool_defs()` (PHP schema) and `aiRunTool()` (JS executor).
@@ -127,6 +130,11 @@ The API enforces this: `GET /api/cases.php` filters rows server-side based on `$
 - Sequential multi-signer requests: `sign_requests` + `sign_request_steps` (waiting → pending → signed/rejected/cancelled); `file_sign.php` with `request_step` advances to the next signer.
 - QR verification: `case_files.verify_code` (16 chars `[A-Z2-9]`) → public `verify.php?c=` shows signer/time/SHA-256 only (no filename, case id or note) and compares an uploaded file's hash.
 - PAdES digital signatures (`api/_pades.php`, `api/_dsig.php`, `api/dsig.php`): the browser adds an invisible signature field with a placeholder (`/ByteRange [0 /********** …]`, `/Contents <0…>` of `PADES_PLACEHOLDER_HEX` = `SIGN_PH_HEX` chars, saved with `useObjectStreams:false`); `file_sign.php` (`digital=personal|org`) fills it server-side with a hand-built CMS (ETSI.CAdES.detached, signingCertificateV2, no signingTime; RFC 3161 timestamp → B-T when `dsig_tsa_url` is set). Private keys never reach the browser. Personal `.p12` in `user_certificates` (password typed at each signing, never stored); organization e-seal in `app_settings` `dsig_org_*`. Re-stamping a digitally signed version strips the old (now invalid) signature fields — the earlier version stays as its own file. XAMPP's PHP has no `openssl.cnf`: `pades_openssl_cfg()` writes a minimal one for key/cert generation.
+
+### PDF/A-3b export (`pdfa.jsx`)
+- Every PDF the system produces (signed files, ศูนย์รายงาน → "PDF/A-3") is PDF/A-3b (ISO 19005-3): `pdfaFinalize()` writes XMP `pdfaid` part 3/B, an sRGB OutputIntent (ICC built in code) and the trailer ID — call it last, right before `pdf.save()`.
+- Signing: `pdfaPrepare()` removes what PDF/A forbids (JavaScript, launch actions, hidden annotations…) and keeps the text/vectors; when the source can't be repaired (non-embedded fonts, CMYK, LZW/JPX…) every page is rasterized at 200 dpi. The modal tells the user which will happen. It checks common rules only — it is not a full validator.
+- Reports: `pdfaFromHtml()` lays the HTML out in a hidden iframe and writes real text with embedded Sarabun (fontkit shaping). It supports text, solid backgrounds, borders, tables and flex only — no images, shadows or transparency.
 
 ### Self-update from GitHub (`api/self_update.php`, `api/_self_update.php`, `SystemUpdateCard` in `admin-roles.jsx`)
 - ตั้งค่าระบบ → tab "อัปเดตระบบ" (admin only, not while impersonating). Steps run as separate POSTs so the progress overlay reflects real work: `preflight` → `fetch` → `apply` (`git reset --hard <upstream sha>`; target must equal the upstream sha) → `finalize` (new request = new code: `opcache_reset` + `cgts_schema_apply`) → page reload.
