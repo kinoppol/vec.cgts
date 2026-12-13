@@ -897,7 +897,8 @@ if ($method === 'POST') {
             $src = $tmpDir . $tmpName;
             if (!file_exists($src)) continue;
             rename($src, $destDir . $tmpName);
-            $insFile->execute([$newId, $origName, $tmpName, $sizeLabel, 'public']);
+            $insFile->execute([$newId, $origName, $tmpName, $sizeLabel, vault_level($cls) ? $cls : 'public']);
+            vault_sync($db, $tmpName);   // ล้มเหลว → เรื่องและไฟล์ยังอยู่ครบ ผู้ดูแลเห็นไฟล์ที่ค้างในหน้าตั้งค่าความปลอดภัย
         }
     }
 
@@ -1019,7 +1020,15 @@ if ($method === 'PATCH') {
     if (!$set) err('ไม่มีข้อมูลที่จะอัปเดต');
 
     $params[] = $id;
+    $newCls = array_key_exists('cls', $body) ? (string)$body['cls'] : null;
+    if ($newCls !== null) {
+        if (!isset(VAULT_LEVELS[$newCls])) err('ชั้นความลับไม่ถูกต้อง', 422);
+        $oc = $db->prepare('SELECT cls FROM cases WHERE id = ?'); $oc->execute([$id]);
+        $oldCls = (string)$oc->fetchColumn();
+    }
     $db->prepare('UPDATE cases SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($params);
+    // เปลี่ยนชั้นของสำนวน → ปรับการเข้ารหัสไฟล์ตามชั้นที่สูงกว่า (ไม่แก้ชั้นของตัวไฟล์ — ลดชั้นสำนวนต้องไม่ลดชั้นไฟล์ที่ตั้งไว้เอง)
+    if ($newCls !== null && $newCls !== $oldCls) vault_sync_case($db, $id);
 
     // บันทึก event + แจ้งเตือนถ้าเปลี่ยน assignee
     if (isset($body['assignee'])) {

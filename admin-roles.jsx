@@ -592,6 +592,77 @@ function UploadLimitNotice({ limits, onOpen, style }) {
   );
 }
 
+/* การเข้ารหัสไฟล์ตามชั้นความลับ (api/vault.php) */
+const VAULT_ROWS = [
+  { l: 'ปกติ (ไม่ลับ)',       how: 'ไม่เข้ารหัส',                                   open: 'เข้าสู่ระบบ' },
+  { l: 'ลับ',                how: 'AES-256-GCM กุญแจแยกรายไฟล์ · กุญแจระบบ 1 ชุด',     open: 'เข้าสู่ระบบ (ถอดรหัสให้อัตโนมัติ)' },
+  { l: 'ลับมาก / ลับที่สุด',   how: 'AES-256-GCM กุญแจแยกรายไฟล์ · กุญแจระบบ 2 ชุดรวมกัน', open: 'เข้าสู่ระบบ + ยืนยันรหัสผ่านซ้ำ' },
+];
+function VaultCard() {
+  const [d, setD] = React.useState(null);
+  const [err, setErr] = React.useState('');
+  const [run, setRun] = React.useState(null);      // {offset,total}
+  const [done, setDone] = React.useState(null);    // {changed, errors}
+  const [probe, setProbe] = React.useState(null);  // null | 'busy' | {open:[...], ok}
+  const post = (a, body) => apiFetch('/api/vault.php?action=' + a, { method: 'POST', body: JSON.stringify(body || {}) });
+  const load = () => apiFetch('/api/vault.php').then(setD).catch(e => setErr(e.message));
+  // ลองเปิดไฟล์ทดสอบด้วยลิงก์ตรงจากเบราว์เซอร์ — ต้องเปิดไม่ได้
+  const checkLinks = async () => {
+    setProbe('busy');
+    try {
+      const p = await post('probe');
+      const open = [];
+      try {
+        for (const path of p.paths) {
+          const r = await fetch((window.__APP_BASE__ || '') + '/' + path, { credentials: 'omit', cache: 'no-store' });
+          if (r.ok && (await r.text()).includes('cgts-probe')) open.push(path.split('/')[0]);
+        }
+      } finally { await post('probe_end', { name: p.name }); }
+      setProbe({ open, tested: p.paths.length });
+    } catch (e) { setProbe(null); setErr(e.message); }
+  };
+  React.useEffect(() => { load(); checkLinks(); }, []);
+  const start = async () => {
+    setErr(''); setDone(null);
+    let offset = 0, changed = 0; const errors = [];
+    try {
+      for (;;) {
+        const r = await post('run', { offset });
+        offset = r.offset; changed += r.changed; errors.push(...r.errors);
+        setRun({ offset, total: r.total });
+        if (r.done) break;
+      }
+      setDone({ changed, errors });
+    } catch (e) { setErr(e.message); }
+    setRun(null); load();
+  };
+  if (!d) return <div className="card card-pad" style={{maxWidth:720,marginBottom:18}}>{err ? <div className="notice notice-err"><Icon name="alert"/><div>{err}</div></div> : <SkeletonRows rows={3}/>}</div>;
+  const left = d.tiers.reduce((n, t) => n + t.files - t.ok, 0);
+  const keyErr = d.keys.filter(k => k.error);
+  const hasKey = d.keys.some(k => k.exists);
+  return (
+    <div className="card card-pad" style={{maxWidth:720,marginBottom:18}}>
+      <h3 style={{fontSize:15,marginBottom:6}}>การเข้ารหัสไฟล์ตามชั้นความลับ</h3>
+      <div className="faint tiny" style={{marginBottom:10}}>ทำงานอัตโนมัติเมื่อแนบไฟล์หรือลงนาม ผู้ใช้ไม่ต้องตั้งค่าใด ๆ · ใช้ชั้นที่สูงกว่าระหว่างไฟล์กับสำนวน · ทุกชั้นต้องเข้าสู่ระบบก่อนเปิด</div>
+      <div className="table-wrap"><table className="tbl"><thead><tr><th>ชั้น</th><th>การเก็บ</th><th>การเปิด</th><th>ไฟล์</th></tr></thead><tbody>
+        {VAULT_ROWS.map((r, i) => <tr key={i}><td><b>{r.l}</b></td><td className="sm">{r.how}</td><td className="sm">{r.open}</td>
+          <td className="sm tnum">{d.tiers[i].files}{d.tiers[i].ok < d.tiers[i].files && <div style={{color:'var(--danger)'}}>ค้าง {d.tiers[i].files - d.tiers[i].ok}</div>}</td></tr>)}
+      </tbody></table></div>
+      {err && <div className="notice notice-err" style={{marginTop:10}}><Icon name="alert"/><div>{err}</div></div>}
+      {keyErr.map(k => <div key={k.n} className="notice notice-err" style={{marginTop:10}}><Icon name="alert"/><div>{k.error}</div></div>)}
+      {probe && probe !== 'busy' && (probe.open.length
+        ? <div className="notice notice-err" style={{marginTop:10}}><Icon name="alert"/><div><b>เปิดไฟล์ด้วยลิงก์ตรงได้ในโฟลเดอร์ {probe.open.join(', ')}</b> — เว็บเซิร์ฟเวอร์ไม่อ่าน .htaccess ให้ตั้ง <code>AllowOverride All</code> (Apache) หรือ <code>deny all</code> ให้โฟลเดอร์เหล่านี้ (nginx)</div></div>
+        : probe.tested > 0 && <div className="notice notice-ok" style={{marginTop:10}}><Icon name="checkCircle"/><div>ทดสอบแล้ว: เปิดไฟล์ด้วยลิงก์ตรงจากภายนอกไม่ได้</div></div>)}
+      {left > 0 && <div className="notice notice-warn" style={{marginTop:10}}><Icon name="alert"/><div style={{flex:1}}>
+        มีไฟล์ {left} ไฟล์ที่ยังเก็บไม่ตรงกับชั้นความลับ (เช่น ไฟล์ที่แนบก่อนมีระบบเข้ารหัส)
+        <div style={{marginTop:8}}><button className="btn btn-primary btn-sm" onClick={start} disabled={!!run || keyErr.length > 0}><Icon name="lock" style={{width:14,height:14}}/> {run ? `กำลังเข้ารหัส ${run.offset}/${run.total}…` : 'เข้ารหัสไฟล์ที่ค้าง'}</button></div></div></div>}
+      {done && <div className={'notice ' + (done.errors.length ? 'notice-err' : 'notice-ok')} style={{marginTop:10}}><Icon name={done.errors.length ? 'alert' : 'checkCircle'}/><div>ปรับแล้ว {done.changed} ไฟล์{done.errors.map((e, i) => <div key={i} className="tiny">{e}</div>)}</div></div>}
+      {hasKey && <div className="notice notice-warn" style={{marginTop:10}}><Icon name="alert"/><div className="sm"><b>สำรองไฟล์กุญแจไว้นอกเครื่องนี้</b> — ถ้ากุญแจหาย จะเปิดไฟล์ชั้นลับไม่ได้ถาวร
+        {d.keys.filter(k => k.exists).map(k => <div key={k.n}><code style={{wordBreak:'break-all'}}>{k.file}</code></div>)}</div></div>}
+    </div>
+  );
+}
+
 /* tab: ส่วนที่จะแสดง — ส่งมาจากแท็บหลักของเมนู "ตั้งค่าระบบ" (แท็บชั้นเดียว ไม่มีแท็บซ้อนในหน้า) */
 function SystemSettingsPage({ tab: fixedTab }) {
   const [settings, setSettings] = React.useState(null);
@@ -652,7 +723,8 @@ function SystemSettingsPage({ tab: fixedTab }) {
       {tab === 'ai' ? <div style={{maxWidth:980}}><AiSettingsPage embedded/></div>
        : tab === 'dsig' ? <div style={{maxWidth:820}}><DigitalSignSettingsPage/></div>
        : tab === 'database' ? <div style={{maxWidth:720}}><SchemaMigrationCard/></div>
-       : tab === 'update' ? <div style={{maxWidth:820}}><SystemUpdateCard/></div> : (
+       : tab === 'update' ? <div style={{maxWidth:820}}><SystemUpdateCard/></div> : <>
+      {tab === 'security' && <VaultCard/>}
       <div className="card card-pad" style={{maxWidth:720}}>
         {tab === 'general' && <>
         <h3 style={{fontSize:15,marginBottom:16}}>หน่วยงาน</h3>
@@ -734,7 +806,7 @@ function SystemSettingsPage({ tab: fixedTab }) {
           </button>
         </div>
       </div>
-      )}
+      </>}
     </div>
   );
 }
@@ -959,10 +1031,11 @@ function BackupPage({ currentUser, onChanged }) {
     try {
       const base = window.__APP_BASE__ || '';
       const url  = `${base}/api/backup.php?from=${from}&to=${to}&scope=${scope}`;
-      const res  = await fetch(url, { credentials: 'same-origin' });
+      let res  = await fetch(url, { credentials: 'same-origin' });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || 'สำรองข้อมูลไม่สำเร็จ');
+        if (j.code === 'unlock_required' && await promptFileUnlock()) res = await fetch(url, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(j.error || 'สำรองข้อมูลไม่สำเร็จ');
       }
       const count = res.headers.get('X-Backup-Count') || '?';
       const blob  = await res.blob();
@@ -994,7 +1067,7 @@ function BackupPage({ currentUser, onChanged }) {
     <div className="fade-in">
       <PageHead title="สำรองข้อมูล" sub="ส่งออกสำนวนตามช่วงเวลาเป็นไฟล์ .zip (แยกโฟลเดอร์รายเรื่อง)"
         info={<>ไฟล์ .zip จะแยกเป็นโฟลเดอร์ย่อยตามเลขที่สำนวน แต่ละโฟลเดอร์มี <b>case.json</b> (รายละเอียดเรื่อง + ไฟล์)
-          และโฟลเดอร์ <b>files/</b> เก็บไฟล์แนบทั้งหมด</>}/>
+          และโฟลเดอร์ <b>files/</b> เก็บไฟล์แนบทั้งหมด · ไฟล์ชั้นลับใน zip <b>ถูกถอดรหัสแล้ว</b> เพื่อให้กู้คืนที่เครื่องอื่นได้ — เก็บไฟล์ zip ไว้ในที่ปลอดภัย</>}/>
 
       {msg && <div className="notice notice-ok" style={{marginBottom:14}}><Icon name="checkCircle"/><div>{msg}</div></div>}
       {err && <div className="notice notice-danger" style={{marginBottom:14}}><Icon name="alert"/><div>{err}</div></div>}
@@ -1184,7 +1257,8 @@ function MigrateExportPage() {
             <td className="tnum">{info.database.name} · {info.database.tables} ตาราง · ~{info.database.rows.toLocaleString()} แถว · {mxSize(info.database.bytes)}
               <div className="tiny faint">{info.database.server}</div></td></tr>
           <tr><td className="muted">ไฟล์อัปโหลด (uploads/)</td><td className="tnum">{info.uploads.files.toLocaleString()} ไฟล์ · {mxSize(info.uploads.bytes)}</td></tr>
-          <tr><td className="muted">คีย์เข้ารหัส</td><td>{info.has_key ? <code>config/ai_secret.key</code> : <span className="faint">ยังไม่มี (ยังไม่เคยตั้งค่า AI / ลายเซ็น)</span>}</td></tr>
+          <tr><td className="muted">คีย์เข้ารหัส</td><td>{info.has_key ? <code>config/ai_secret.key</code> : <span className="faint">ยังไม่มี (ยังไม่เคยตั้งค่า AI / ลายเซ็น)</span>}
+            {info.vault_keys > 0 && <div className="tiny muted">กุญแจไฟล์ชั้นความลับ {info.vault_keys} ชุด — ใส่ในไฟล์ย้ายระบบเสมอ เพราะถ้าขาดจะเปิดไฟล์ลับไม่ได้</div>}</td></tr>
           <tr><td className="muted">ขนาดไฟล์โดยประมาณ</td><td className="tnum"><b>≤ {mxSize(total)}</b> <span className="tiny faint">(ฐานข้อมูลถูกบีบอัดใน zip)</span></td></tr>
         </tbody></table>}
 

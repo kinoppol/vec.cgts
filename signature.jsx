@@ -683,6 +683,7 @@ function SignFileModal({ file, currentUser, onClose, onDone, prior = [], request
     let dead = false;
     (async () => {
       try {
+        if (!await ensureFileUnlocked(url)) { if (!dead) onClose(); return; }
         const res = await fetch(url, { credentials: 'same-origin' });
         if (!res.ok) throw new Error('เปิดไฟล์ไม่ได้');
         const buf = await res.arrayBuffer();

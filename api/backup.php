@@ -95,6 +95,13 @@ foreach ($rows as $c) {
 }
 if (!$cases) err('ไม่พบข้อมูลในช่วงเวลาที่เลือก', 404);
 
+/* ไฟล์ใน zip ถอดรหัสแล้ว (เปิด/กู้คืนที่เครื่องอื่นได้) — มีเรื่องลับมาก/ลับที่สุดต้องยืนยันรหัสผ่านก่อน */
+$secretCases = array_filter($cases, function ($c) use ($db) {
+    $q = $db->prepare("SELECT cls FROM case_files WHERE case_id = ?"); $q->execute([$c['id']]);
+    return vault_tier(max(array_map('vault_level', [$c['cls'] ?? 'public', ...$q->fetchAll(PDO::FETCH_COLUMN)]))) >= 2;
+});
+if ($secretCases && !vault_unlocked()) json_out(['error' => 'มีเอกสารชั้นลับมาก/ลับที่สุดในช่วงที่เลือก — กรุณายืนยันรหัสผ่านก่อนสำรองข้อมูล', 'code' => 'unlock_required'], 403);
+
 /* ── ZIP writer (store, PHP ล้วน) ─────────────────────────── */
 $tmp = tempnam(sys_get_temp_dir(), 'vecbak');
 $out = fopen($tmp, 'wb');
@@ -164,7 +171,12 @@ foreach ($cases as $c) {
         $stored = $f['stored_name'] ?? '';
         $backupName = sprintf('%02d_%s', $i, $safe($f['filename'] ?: ('file' . $i)));
         $exists = $stored && is_file($uploadDir . $stored);
-        if ($exists) $writeEntry("$folder/files/$backupName", null, $uploadDir . $stored);
+        if ($exists && vault_file_tier($uploadDir . $stored) > 0) {
+            $dec = tempnam(sys_get_temp_dir(), 'vecdec');
+            try { vault_decrypt_to($uploadDir . $stored, $dec); $writeEntry("$folder/files/$backupName", null, $dec); }
+            catch (Throwable $e) { fclose($out); @unlink($tmp); err('สำรองไฟล์ ' . $f['filename'] . ' ไม่ได้: ' . $e->getMessage(), 500); }
+            finally { @unlink($dec); }
+        } elseif ($exists) $writeEntry("$folder/files/$backupName", null, $uploadDir . $stored);
         $fileManifest[] = [
             'original_name' => $f['filename'],
             'backup_path'   => "files/$backupName",

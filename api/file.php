@@ -4,6 +4,8 @@
    GET ?event=<event_id>  — ไฟล์แนบ event ขั้นตอน
    GET ?case=<stored_name> — ไฟล์แนบสำนวน (case_files)
    ต้องล็อกอินทุกกรณี; บันทึก audit log
+   ไฟล์ชั้นลับขึ้นไปถอดรหัสระหว่างส่ง (api/_vault.php) · ลับมาก/ลับที่สุดต้องยืนยันรหัสผ่านซ้ำ → 403 code=unlock_required
+   &check=1 → {need_unlock, level} ไม่ส่งไฟล์ (หน้าเว็บใช้ถามก่อนเปิด)
    ============================================================ */
 require_once __DIR__ . '/_common.php';
 
@@ -63,6 +65,17 @@ if (!file_exists($path) || !is_file($path)) err('ไม่พบไฟล์บ�
 // ตรวจ path traversal
 if (strpos(realpath($path), $uploadDir) !== 0) err('Access denied', 403);
 
+$level  = isset($_GET['circular']) ? 0 : vault_level_of_stored($db, basename($path));
+$locked = vault_tier($level) >= 2 && !vault_unlocked();
+if (!empty($_GET['check'])) json_out(['need_unlock' => $locked, 'level' => $level]);
+if ($locked) json_out(['error' => 'เอกสารชั้นลับมาก/ลับที่สุด — กรุณายืนยันรหัสผ่านก่อนเปิด', 'code' => 'unlock_required'], 403);
+
+try { $opened = vault_open($path); }
+catch (Throwable $e) {
+    audit('vault_error', $caseId, mb_substr(basename($path) . ': ' . $e->getMessage(), 0, 500));
+    err('เปิดไฟล์เข้ารหัสไม่ได้: ' . $e->getMessage(), 500);
+}
+
 audit('file_download', $caseId, basename($path));
 
 $ext  = strtolower(pathinfo($path, PATHINFO_EXTENSION));
@@ -83,9 +96,13 @@ $disposition = ($inline && in_array($ext, ['pdf','jpg','jpeg','png','gif','webp'
 
 header('Content-Type: ' . $mime);
 header('Content-Disposition: ' . $disposition . '; filename="' . rawurlencode($origName) . '"');
-header('Content-Length: ' . filesize($path));
-header('Cache-Control: private, max-age=300');
+header('Content-Length: ' . $opened[1]);
+header('Cache-Control: ' . ($level > 0 ? 'private, no-store' : 'private, max-age=300'));
 header('X-Content-Type-Options: nosniff');
 
-readfile($path);
+session_write_close();
+@set_time_limit(0);
+while (ob_get_level() > 0) ob_end_clean();
+try { vault_stream($opened, function (string $s) { echo $s; flush(); }); }
+catch (Throwable $e) { audit('vault_error', $caseId, mb_substr(basename($path) . ': ' . $e->getMessage(), 0, 500)); }
 exit;

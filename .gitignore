@@ -22,3 +22,5 @@ data/migrate/
 
 # คีย์เข้ารหัส API key ของผู้ช่วย AI
 config/ai_secret.key
+# กุญแจเข้ารหัสไฟล์ชั้นความลับ
+config/file_vault_*.php

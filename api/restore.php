@@ -147,6 +147,7 @@ foreach ($byFolder as $folder => $files) {
         }
 
         $db->commit();
+        vault_sync_case($db, $caseId);   // ไฟล์ใน zip ไม่ได้เข้ารหัส → เข้ารหัสตามชั้นความลับ
         $imported[] = ['id' => $caseId, 'files' => $nFiles, 'overwritten' => $exists];
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();

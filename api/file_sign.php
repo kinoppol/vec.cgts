@@ -121,7 +121,8 @@ if ($digital !== '') {
 } elseif (!move_uploaded_file($tmp, $uploadDir . $storedName)) err('บันทึกไฟล์ล้มเหลว', 500);
 
 $srcPath = $uploadDir . basename((string)$src['stored_name']);
-$srcHash = is_file($srcPath) ? hash_file('sha256', $srcPath) : null;
+$srcHash = null;
+if (is_file($srcPath)) { try { $srcHash = vault_sha256($srcPath); } catch (Throwable) {} }   // แฮชของเนื้อไฟล์จริง (ก่อนเข้ารหัส)
 $newHash = hash_file('sha256', $uploadDir . $storedName);
 $size    = filesize($uploadDir . $storedName);
 $sizeLabel = $size >= 1048576 ? round($size / 1048576, 1) . ' MB' : round($size / 1024, 0) . ' KB';
@@ -160,6 +161,11 @@ if ($phase2) {
                   $uid, $note !== '' ? $note : null, $newHash, json_encode($meta, JSON_UNESCAPED_UNICODE)]);
 }
 $newId = (int)$db->lastInsertId();
+if ($ve = vault_sync($db, $storedName)) {
+    $db->prepare('DELETE FROM case_files WHERE id = ?')->execute([$newId]);
+    @unlink($uploadDir . $storedName);
+    err('เข้ารหัสไฟล์ชั้นความลับไม่สำเร็จ จึงไม่ได้บันทึกฉบับลงนาม: ' . $ve, 500);
+}
 
 sign_timeline($db, $caseId, 'ลงนามเอกสาร', $me['display_name'],
     "ไฟล์: {$rootName} → {$filename}" . ($note !== '' ? "\nข้อสั่งการ: {$note}" : '')

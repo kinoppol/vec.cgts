@@ -365,6 +365,20 @@ table.tbl tbody tr:last-child td { border-bottom: none; }
 .card > .tabs .tab:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
 /* แท็บของหน้าที่รวมเมนู (Admin: ผู้ใช้และบุคลากร / ข้อมูลอ้างอิง / ตั้งค่าระบบ / ข้อมูลและความปลอดภัย) */
 .page-tabs { margin-bottom: 22px; }
+/* จอแคบ: ขึ้นบรรทัดใหม่แทนการเลื่อนแนวนอน (แถบเลื่อนถูกซ่อน ผู้ใช้จึงไม่รู้ว่ามีเมนูต่อ) */
+@media (max-width: 1440px) {
+  .page-tabs { flex-wrap: wrap; overflow: visible; gap: 6px; padding: 0 0 12px; background: none; border-bottom: 1px solid var(--line-2, var(--line)); }
+  .page-tabs .tab { padding: 7px 12px; font-size: 13px; gap: 6px; border: 1px solid transparent; border-radius: 9px; }
+  .page-tabs .tab.active { border-color: var(--maroon); box-shadow: none; }
+}
+@media (max-width: 560px) {
+  .page-tabs .tab { padding: 7px 10px; font-size: 12.5px; }
+  /* แถบบนไม่ดันหน้าให้กว้างเกินจอ: ซ่อนชื่อหน้าที่ซ้ำกับหัวข้อและชื่อผู้ใช้ (ดูได้ในเมนูผู้ใช้) */
+  .topbar { padding: 0 12px; gap: 8px; }
+  .topbar > div:first-child > .faint, .topbar .avatar + div { display: none; }
+  .content { padding: 18px 14px; }
+}
+.admin > main { min-width: 0; }
 /* Skeleton — โครงหน้าระหว่างโหลด (แสงวิ่งผ่านแบบนุ่มนวล) */
 .skel { display: block; flex: none; max-width: 100%; background: var(--surface-3);
   background-image: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--surface) 70%, transparent) 50%, transparent 100%);

@@ -1042,6 +1042,8 @@ const AUDIT_ACTION_LABELS = {
   session_revoke:'ระงับเซสชัน', session_revoke_others:'ระงับเซสชันอื่น', session_revoke_all:'ระงับเซสชันทั้งหมด', session_limit:'จำกัดจำนวนเซสชัน',
   view_case:'เปิดดูสำนวน', create_case:'สร้างเรื่องใหม่', update_case:'แก้ไขสำนวน', delete_case:'ลบเรื่อง',
   case_closed:'ปิดเรื่อง', case_reopen:'เปิดเรื่องใหม่', case_sla_override:'กำหนด SLA เฉพาะเรื่อง',
+  file_unlock:'ยืนยันรหัสผ่านเปิดเอกสารลับมาก', file_unlock_denied:'ยืนยันรหัสผ่านเปิดเอกสารลับมากไม่ผ่าน',
+  vault_run:'เข้ารหัสไฟล์ตามชั้นความลับ', vault_error:'เข้ารหัส/ถอดรหัสไฟล์ผิดพลาด',
   upload_file:'อัปโหลดไฟล์', file_download:'ดาวน์โหลดไฟล์', event_create:'เพิ่มขั้นตอน', event_update:'แก้ไขขั้นตอน', event_file_upload:'แนบไฟล์ในขั้นตอน',
   propose_case:'เสนอมอบหมายเรื่อง', approve_proposal:'อนุมัติข้อเสนอ', init_tasks:'สร้างงานของสำนวน', complete_task:'ส่งงานเสร็จ',
   update_review_note:'บันทึกความเห็น', forward_report_up:'เสนอรายงานขึ้น',

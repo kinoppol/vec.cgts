@@ -7,6 +7,7 @@
  *        database.sql            ทุกตาราง (DROP + CREATE + INSERT) — นำเข้าด้วย mysql < database.sql
  *        uploads/**              ไฟล์แนบ/ลายเซ็น/รูปโปรไฟล์ทั้งหมด
  *        config/ai_secret.key    คีย์ถอดรหัส API key ของ AI และลายเซ็น (ถ้าเลือก)
+ *        config/file_vault_N.php กุญแจเข้ารหัสไฟล์ชั้นความลับ (ใส่เสมอถ้ามี — ขาดแล้วเปิดไฟล์ลับไม่ได้ถาวร)
  *        manifest.json, README-ย้ายระบบ.txt
  * POST ต้องเป็น application/json (กัน CSRF) · ไม่อนุญาตระหว่างสวมสิทธิ์ผู้ใช้อื่น
  */
@@ -21,6 +22,7 @@ $db      = getDB();
 $root    = dirname(__DIR__);
 $uploads = $root . '/uploads';
 $keyFile = $root . '/config/ai_secret.key';
+$vaultKeys = array_filter([1 => vault_key_path(1), 2 => vault_key_path(2)], 'is_file');
 $method  = $_SERVER['REQUEST_METHOD'];
 
 function mx_scan_uploads(string $dir): array
@@ -47,6 +49,7 @@ if ($method === 'GET' && !isset($_GET['token'])) {
                        'server' => (string)$db->query('SELECT VERSION()')->fetchColumn()],
         'uploads'  => mx_scan_uploads($uploads),
         'has_key'  => is_file($keyFile),
+        'vault_keys' => count($vaultKeys),
         'zlib'     => function_exists('deflate_init'),
         'history'  => $hist,
     ]);
@@ -108,6 +111,7 @@ $manifest = [
     'database'      => ['name' => DB_NAME, 'tables' => $dump['tables'], 'rows' => $dump['rows'], 'sql_bytes' => $dump['raw']],
     'uploads'       => $up,
     'includes_key'  => $withKey,
+    'vault_keys'    => count($vaultKeys),
     'php_version'   => PHP_VERSION,
 ];
 
@@ -119,6 +123,7 @@ $readme = <<<TXT
   database.sql           ข้อมูลทุกตาราง ({$dump['tables']} ตาราง, {$dump['rows']} แถว)
   uploads/               ไฟล์แนบ ลายเซ็น รูปโปรไฟล์ ({$up['files']} ไฟล์)
   config/ai_secret.key   คีย์ถอดรหัส API key ของผู้ช่วย AI และภาพลายเซ็น (ถ้าเลือกรวมไว้)
+  config/file_vault_*.php กุญแจเข้ารหัสไฟล์ชั้นลับขึ้นไป (มีเมื่อระบบเคยเข้ารหัสไฟล์)
   manifest.json          ข้อมูลประกอบการส่งออก
 
 ขั้นตอนบนเครื่องใหม่
@@ -132,6 +137,7 @@ $readme = <<<TXT
        mysql -u <user> -p <ชื่อฐานข้อมูล> < database.sql
   4) คัดลอกโฟลเดอร์ uploads/ ไปทับ <โฟลเดอร์ระบบ>/uploads/
      และคัดลอก config/ai_secret.key ไปไว้ที่ <โฟลเดอร์ระบบ>/config/ai_secret.key
+     ถ้ามี config/file_vault_1.php และ file_vault_2.php ต้องคัดลอกไปไว้ที่เดียวกันด้วย มิฉะนั้นจะเปิดไฟล์ชั้นลับไม่ได้ถาวร
   5) ให้บัญชีของเว็บเป็นเจ้าของไฟล์ เช่น  chown -R www-data:www-data /var/www/vec.cgts
   6) เข้าสู่ระบบด้วยบัญชีเดิม แล้วตรวจที่ ตั้งค่าระบบ › ฐานข้อมูล ว่าโครงสร้างเป็นปัจจุบัน
 
@@ -162,6 +168,7 @@ $zip->addString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON
 if ($dump['deflated']) $zip->addDeflated($tmp, 'database.sql', $dump['crc'], $dump['raw']);
 else                   $zip->addPath($tmp, 'database.sql');
 if ($withKey) $zip->addPath($keyFile, 'config/ai_secret.key');
+foreach ($vaultKeys as $n => $p) $zip->addPath($p, "config/file_vault_{$n}.php");
 if (is_dir($uploads)) {
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploads, FilesystemIterator::SKIP_DOTS));
     foreach ($it as $f) {

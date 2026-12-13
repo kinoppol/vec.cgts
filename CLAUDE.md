@@ -116,6 +116,12 @@ The API enforces this: `GET /api/cases.php` filters rows server-side based on `$
 - `notifications` — in-app notifications; created on case assignment
 - `audit_log` — every view/create/update/delete action with user_id + IP
 
+### File encryption by classification (`api/_vault.php`, `api/vault.php`, `VaultCard` in `admin-roles.jsx`)
+- `public` is stored plain; `secret` = AES-256-GCM with a per-file key wrapped by system key 1; `topsecret`/`classified` = wrapped by keys 1+2 combined, and opening needs a password re-check (15 min, `$_SESSION['vault_unlock']`, not while impersonating). Every level is served only by `api/file.php` (login required).
+- The level is the higher of `case_files.cls` and `cases.cls`. After inserting/copying a file row call `vault_sync($db, $storedName)`; never `readfile`/`hash_file` an upload directly — use `vault_open` + `vault_stream`, `vault_sha256`, `vault_decrypt_to`. `case_files.sha256` is always the hash of the plaintext.
+- Keys: `config/file_vault_1.php`, `file_vault_2.php` (gitignored, auto-created; fingerprints in `app_settings` `vault_key_1/2` stop a lost key from being silently replaced). Always included in the migration export. **Losing them makes classified files unreadable.** Case backup zips contain decrypted files.
+- Frontend: any `<a href=".../api/file.php?...">` is handled by a click listener in `data.jsx`; code that fetches a file itself must `await ensureFileUnlocked(url)` first.
+
 ### Upload limit warning
 - `UPLOAD_RECOMMENDED_MB` (1024) in `api/_upload.php`: when the effective limit (min of the setting, `upload_max_filesize`, `post_max_size`) is lower, admins see `UploadLimitNotice` on the dashboard and in ตั้งค่าระบบ → ไฟล์อัปโหลด, and `check.php` flags it.
 

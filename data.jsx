@@ -514,8 +514,75 @@ const DIR_LEGAL_ROLES = ['dir_legal','dir_legal2','dir_legal3'];
 function isDirLegal(role) { return DIR_LEGAL_ROLES.includes(role); }
 function roleLabel(role, rl) { if (!role) return 'ไม่กำหนดบทบาท'; return (rl && rl[role]) || DEFAULT_ROLE_LABELS[role] || role; }
 
+/* ---------------- เปิดเอกสารลับมาก/ลับที่สุด: ยืนยันรหัสผ่านซ้ำ (api/vault.php) ---------------- */
+function FileUnlockDialog({ onDone }) {
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onDone(false); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!pw || busy) return;
+    setBusy(true); setErr('');
+    try { await apiFetch('/api/vault.php?action=unlock', { method: 'POST', body: JSON.stringify({ password: pw }) }); onDone(true); }
+    catch (x) { setErr(x.message); setPw(''); setBusy(false); }
+  };
+  return (
+    <div className="overlay" style={{zIndex:10100}}>
+      <form className="modal" style={{maxWidth:420}} onSubmit={submit}>
+        <div className="modal-h"><div className="vcenter" style={{gap:8}}><Icon name="lock" style={{width:18,height:18,color:'var(--maroon)'}}/><h3 style={{fontSize:17,margin:0}}>เอกสารชั้นลับมาก / ลับที่สุด</h3></div></div>
+        <div className="modal-b" style={{display:'flex',flexDirection:'column',gap:12}}>
+          <div className="sm muted">ยืนยันรหัสผ่านเข้าระบบของท่าน แล้วเปิดเอกสารชั้นนี้ได้ 15 นาทีโดยไม่ต้องกรอกซ้ำ</div>
+          {err && <div className="notice notice-err"><Icon name="alert"/><div>{err}</div></div>}
+          <div className="field"><label>รหัสผ่าน</label>
+            <input className="input" type="password" autoFocus autoComplete="current-password" value={pw} onChange={e=>setPw(e.target.value)}/></div>
+        </div>
+        <div className="modal-f">
+          <button type="button" className="btn btn-ghost" onClick={()=>onDone(false)} disabled={busy}>ยกเลิก</button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !pw}>{busy ? 'กำลังตรวจสอบ…' : 'เปิดเอกสาร'}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+let _fileUnlockP = null;
+/** ถามรหัสผ่าน → true เมื่อปลดล็อกแล้ว, false เมื่อยกเลิก */
+function promptFileUnlock() {
+  if (_fileUnlockP) return _fileUnlockP;
+  _fileUnlockP = new Promise(res => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    root.render(<FileUnlockDialog onDone={(ok) => { _fileUnlockP = null; root.unmount(); host.remove(); res(ok); }}/>);
+  });
+  return _fileUnlockP;
+}
+/** ก่อนเปิด/ดาวน์โหลด url ของ api/file.php — ถามรหัสผ่านเฉพาะเมื่อเซิร์ฟเวอร์ต้องการ */
+async function ensureFileUnlocked(url) {
+  const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'check=1', { credentials: 'same-origin' });
+  const j = await res.json().catch(() => ({}));
+  return res.ok && j.need_unlock ? promptFileUnlock() : true;   // ข้อผิดพลาดอื่นให้ file.php แสดงเองตอนเปิด
+}
+/* ลิงก์ไปยัง api/file.php ทุกจุดในระบบ (ดาวน์โหลด / เปิดแท็บใหม่) ผ่านการตรวจนี้อัตโนมัติ */
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href*="/api/file.php?"]');
+  if (!a || a.dataset.unlocked || e.defaultPrevented || e.button !== 0) return;
+  e.preventDefault();
+  ensureFileUnlocked(a.href).catch(() => true).then(ok => {
+    if (!ok) return;
+    const go = document.createElement('a');
+    go.href = a.href; go.target = a.target; go.rel = a.rel; go.dataset.unlocked = '1';
+    if (a.hasAttribute('download')) go.download = a.getAttribute('download');
+    document.body.appendChild(go); go.click(); go.remove();
+  });
+});
+
 Object.assign(window, {
-  DIR_LEGAL_ROLES, isDirLegal,
+  DIR_LEGAL_ROLES, isDirLegal, promptFileUnlock, ensureFileUnlocked,
   React, useState, useEffect, useRef, useMemo, useCallback, createContext, useContext,
   Icon, P, STATUS, STEPS, TRACKS, CHANNELS, CLASS,
   api, apiFetch, officerById, thDate, StatusBadge, SLAText, PriBadge, IconTip, InfoTip, Skel, SkeletonRows, SkeletonCard, PageSkeleton, ClassIcon, SLA_META, LoadingSpinner, avatarUrl,

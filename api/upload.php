@@ -7,11 +7,14 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') err('Method not allowed', 405);
 $caseId = trim($_POST['case_id'] ?? '');
 $cls    = $_POST['cls'] ?? 'public';
 if (!$caseId) err('ต้องระบุ case_id');
+if (!isset(VAULT_LEVELS[$cls])) err('ชั้นความลับไม่ถูกต้อง');
 
 $db   = getDB();
-$stmt = $db->prepare('SELECT id FROM cases WHERE id = ?');
+$stmt = $db->prepare('SELECT cls FROM cases WHERE id = ?');
 $stmt->execute([$caseId]);
-if (!$stmt->fetch()) err('ไม่พบสำนวน', 404);
+$case = $stmt->fetch();
+if (!$case) err('ไม่พบสำนวน', 404);
+if (vault_level($case['cls']) > vault_level($cls)) $cls = $case['cls'];   // ไฟล์ต้องไม่ต่ำกว่าชั้นของสำนวน
 
 
 $file     = upload_take('file');
@@ -38,5 +41,11 @@ $db->prepare(
     'INSERT INTO case_files (case_id, filename, stored_name, size_label, cls) VALUES (?,?,?,?,?)'
 )->execute([$caseId, $origName, $storedName, $sizeLabel, $cls]);
 
+$newId = (int)$db->lastInsertId();
+if ($ve = vault_sync($db, $storedName)) {   // เข้ารหัสไม่ได้ → ไม่เก็บไฟล์ลับแบบไม่เข้ารหัส
+    $db->prepare('DELETE FROM case_files WHERE id = ?')->execute([$newId]);
+    @unlink($uploadDir . $storedName);
+    err('เข้ารหัสไฟล์ชั้นความลับไม่สำเร็จ จึงไม่ได้บันทึกไฟล์: ' . $ve, 500);
+}
 audit('upload_file', $caseId, $origName);
-json_out(['ok' => true, 'id' => (int)$db->lastInsertId(), 'filename' => $origName, 'size' => $sizeLabel], 201);
+json_out(['ok' => true, 'id' => $newId, 'filename' => $origName, 'size' => $sizeLabel], 201);

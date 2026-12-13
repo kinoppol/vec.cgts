@@ -45,6 +45,12 @@ $sizeLabel = $file['size'] >= 1048576
 $db->prepare("UPDATE case_events SET attachment_name = ?, attachment_path = ?, attachment_size = ? WHERE id = ?")
    ->execute([$origName, $storedName, $sizeLabel, $eventId]);
 
+if ($ve = vault_sync($db, $storedName)) {
+    $db->prepare("UPDATE case_events SET attachment_name = NULL, attachment_path = NULL, attachment_size = NULL WHERE id = ?")->execute([$eventId]);
+    @unlink($uploadDir . $storedName);
+    err('เข้ารหัสไฟล์ชั้นความลับไม่สำเร็จ จึงไม่ได้บันทึกไฟล์: ' . $ve, 500);
+}
+
 audit('event_file_upload', $event['case_id'], "event={$eventId} file={$origName}");
 
 json_out([

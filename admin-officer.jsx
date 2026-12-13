@@ -890,6 +890,13 @@ function MyCaseHistoryPage({ openCase }) {
 /* ---- PdfModal — แสดง PDF ใน modal ขนาดใหญ่ ---- */
 function PdfModal({ url, filename, onClose }) {
   const downloadUrl = url.replace('&inline=1','').replace('?inline=1','');
+  // เอกสารลับมาก/ลับที่สุด: ยืนยันรหัสผ่านก่อนโหลดไฟล์
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => {
+    let dead = false;
+    ensureFileUnlocked(url).catch(() => true).then(ok => { if (!dead) { if (ok) setReady(true); else onClose(); } });
+    return () => { dead = true; };
+  }, [url]);
   // ปิดด้วยปุ่ม Esc ได้เสมอ
   React.useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
@@ -931,7 +938,8 @@ function PdfModal({ url, filename, onClose }) {
             fontSize:13, fontWeight:700, letterSpacing:'.5px',
           }} title="ปิด (Esc)">✕ ปิด</button>
         </div>
-        {/\.(jpe?g|png|gif|webp|bmp)$/i.test(filename||'')
+        {!ready ? <div style={{flex:1,display:'grid',placeItems:'center',color:'#fff'}} className="sm">กำลังเปิดเอกสาร…</div>
+          : /\.(jpe?g|png|gif|webp|bmp)$/i.test(filename||'')
           ? <div style={{flex:1, overflow:'auto', display:'flex', alignItems:'center', justifyContent:'center', padding:16}}>
               <img src={url} alt={filename} style={{maxWidth:'100%', maxHeight:'100%', objectFit:'contain', background:'#fff'}}/>
             </div>

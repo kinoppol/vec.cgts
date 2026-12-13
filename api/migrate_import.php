@@ -91,7 +91,7 @@ if (in_array($action, ['backup', 'extract', 'db', 'files', 'finish', 'abort'], t
 
         if ($action === 'files') {
             $z = new ZipReader($job['zip']);
-            $names = array_values(array_filter(array_keys($z->entries()), fn($n) => str_starts_with($n, 'uploads/') || $n === 'config/ai_secret.key'));
+            $names = array_values(array_filter(array_keys($z->entries()), fn($n) => str_starts_with($n, 'uploads/') || $n === 'config/ai_secret.key' || preg_match('#^config/file_vault_[12]\.php$#', $n)));
             $i = (int)($job['file_index'] ?? 0); $t0 = microtime(true); $skipped = $job['skipped'] ?? [];
             for (; $i < count($names); $i++) {
                 $n = $names[$i];
@@ -99,7 +99,15 @@ if (in_array($action, ['backup', 'extract', 'db', 'files', 'finish', 'abort'], t
                 if (str_contains($n, '\\') || str_contains($n, ':') || str_contains($n, "\0") || in_array('..', $parts, true)
                     || in_array('', $parts, true) || basename($n) === '.htaccess') { $skipped[] = $n; continue; }
                 $dest = $root . '/' . $n;
-                if ($n === 'config/ai_secret.key' && is_file($dest)) {
+                if (preg_match('#^config/file_vault_([12])\.php$#', $n, $vm)) {   // รับเฉพาะค่ากุญแจ แล้วเขียนไฟล์ใหม่เอง (ไม่วางไฟล์ .php จาก zip)
+                    $vk = vault_key_parse((string)$z->extract($n));
+                    if ($vk === null) throw new RuntimeException("ไฟล์กุญแจ {$n} ไม่ถูกต้อง");
+                    $dest = vault_key_path((int)$vm[1]);
+                    if (!is_file($dest) || vault_key_parse((string)file_get_contents($dest)) !== $vk) {
+                        if (is_file($dest) && !@rename($dest, substr($dest, 0, -4) . '.bak-' . date('Ymd-His') . '.php')) throw new RuntimeException('สำรองกุญแจเดิมไม่ได้');
+                        if (!vault_key_write($dest, $vk)) throw new RuntimeException("เขียนกุญแจ {$n} ไม่ได้");
+                    }
+                } elseif ($n === 'config/ai_secret.key' && is_file($dest)) {
                     $new = $z->extract($n);
                     if ($new !== file_get_contents($dest)) {
                         @rename($dest, $dest . '.bak-' . date('Ymd-His'));

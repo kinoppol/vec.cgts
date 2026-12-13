@@ -12,6 +12,7 @@ require_once __DIR__ . '/../config/timezone.php';
 cgts_db_tz();
 require_once __DIR__ . '/_security.php';
 require_once __DIR__ . '/_upload.php';
+require_once __DIR__ . '/_vault.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_name('vec_cgts_sess');
