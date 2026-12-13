@@ -244,7 +244,7 @@ function notify_role(PDO $db, string $role, ?string $caseId, string $type, strin
 const CASE_ALL_ROLES = ['admin', 'dir_admin', 'secretary', 'deputy_secretary', 'head_secretary', ...DIR_LEGAL_ROLES];
 
 /**
- * ผู้ใช้เข้าถึงสำนวนนี้ได้หรือไม่ — ใช้กับการเปิดไฟล์และการแก้ไขสำนวน
+ * ผู้ใช้เข้าถึงสำนวนนี้ได้หรือไม่ — ใช้กับการดูรายละเอียด เปิดไฟล์ และแก้ไขสำนวน (API ใช้ผ่าน require_case_access)
  * เห็นเมื่อเป็น: ผู้ลงทะเบียน · ผู้รับผิดชอบ · นิติกร · ผู้ได้รับงานย่อย/ได้รับมอบหมายตามข้อเสนอ
  *   · ผู้ที่เรื่องเคยแจ้งเตือนถึง (รวมผู้รับผิดชอบเดิม) · ผู้ถูกขอให้ลงนาม · ผู้เห็นเรื่องหลักของเรื่องย่อยนี้
  * ไม่นับ audit_log / completed_by / proposed_officer เพราะผู้ใช้ทำให้เกิดขึ้นเองได้
@@ -276,6 +276,12 @@ function case_can_access(PDO $db, array $auth, string $caseId, bool $viaParent =
         } catch (PDOException) {}
     }
     return false;
+}
+/** ไม่มีสิทธิ์เข้าถึงสำนวน → บันทึก case_denied แล้วตอบ 403 code=no_access (เรียกก่อนอ่าน/เขียนข้อมูลของสำนวนทุกครั้ง) */
+function require_case_access(PDO $db, array $auth, string $caseId, string $msg = 'ท่านไม่มีสิทธิ์เข้าถึงสำนวนนี้ — เข้าถึงได้เฉพาะผู้ที่เกี่ยวข้องกับสำนวน'): void {
+    if (case_can_access($db, $auth, $caseId)) return;
+    audit('case_denied', $caseId, ($_SERVER['REQUEST_METHOD'] ?? '') . ' ' . basename($_SERVER['SCRIPT_NAME'] ?? ''));
+    json_out(['error' => $msg, 'code' => 'no_access'], 403);
 }
 /** ชื่อเรื่องแบบสั้นสำหรับหัวข้อแจ้งเตือน */
 function case_subject_short(PDO $db, string $caseId, int $len = 60): string {

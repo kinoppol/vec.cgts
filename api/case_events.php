@@ -26,6 +26,7 @@ if ($method === 'POST') {
     $cs = $db->prepare("SELECT id FROM cases WHERE id = ?");
     $cs->execute([$case_id]);
     if (!$cs->fetch()) err('ไม่พบสำนวน', 404);
+    require_case_access($db, $actor, $case_id, 'ท่านไม่มีสิทธิ์บันทึกขั้นตอนของสำนวนนี้');
 
     // ดึง step info
     $sp = $db->prepare("SELECT * FROM sla_steps WHERE step_key = ?");
@@ -69,6 +70,7 @@ $ev = $db->prepare("SELECT * FROM case_events WHERE id = ?");
 $ev->execute([$id]);
 $event = $ev->fetch();
 if (!$event) err('ไม่พบ event', 404);
+require_case_access($db, $actor, (string)$event['case_id'], 'ท่านไม่มีสิทธิ์บันทึกขั้นตอนของสำนวนนี้');
 
 $sets = []; $vals = [];
 
@@ -130,7 +132,10 @@ if (array_key_exists('attachment_name', $body)) {
     $sets[] = 'attachment_name = ?'; $vals[] = trim($body['attachment_name']) ?: null;
 }
 if (array_key_exists('attachment_path', $body)) {
-    $sets[] = 'attachment_path = ?'; $vals[] = trim($body['attachment_path']) ?: null;
+    // ชี้ไปยังไฟล์อื่นไม่ได้ (จะเปิดไฟล์ของสำนวนอื่นผ่าน event นี้ได้) — upload_event.php บันทึกชื่อไฟล์จริงไว้แล้ว
+    $ap = trim((string)$body['attachment_path']) ?: null;
+    if ($ap !== null && $ap !== $event['attachment_path']) err('attachment_path ไม่ตรงกับไฟล์ที่อัปโหลด', 422);
+    $sets[] = 'attachment_path = ?'; $vals[] = $ap;
 }
 if (array_key_exists('attachment_size', $body)) {
     $sets[] = 'attachment_size = ?'; $vals[] = trim($body['attachment_size']) ?: null;

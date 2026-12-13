@@ -4,7 +4,7 @@
    POST multipart: event_id (int), file (PDF only)
    ============================================================ */
 require_once __DIR__ . '/_common.php';
-require_auth();
+$auth = require_auth();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') err('Method not allowed', 405);
 
@@ -16,6 +16,7 @@ $stmt = $db->prepare('SELECT id, case_id FROM case_events WHERE id = ?');
 $stmt->execute([$eventId]);
 $event = $stmt->fetch();
 if (!$event) err('ไม่พบ event', 404);
+require_case_access($db, $auth, (string)$event['case_id'], 'ท่านไม่มีสิทธิ์แนบไฟล์ในสำนวนนี้');
 
 
 $file     = upload_take('file');

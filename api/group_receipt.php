@@ -15,6 +15,7 @@ $method = $_SERVER['REQUEST_METHOD'];
 if ($method === 'GET' && ($_GET['action'] ?? '') === 'preview') {
     $caseId = trim($_GET['case_id'] ?? '');
     if (!$caseId) err('ต้องระบุ case_id');
+    require_case_access($db, $auth, $caseId);
     $grp  = groupForCase($db, $caseId);
     $year = (int)date('Y') + 543;
     $test = is_test_case_id($caseId);
@@ -38,6 +39,7 @@ if ($method === 'POST') {
     $note   = trim($b['note'] ?? '') ?: null;
     if (!$caseId) err('ต้องระบุ case_id');
 
+    require_case_access($db, $auth, $caseId);
     $r = issueGroupReceipt($db, $caseId, $note, (int)$auth['id']);
     $recvNo = $r['recv_no']; $seq = $r['seq']; $grp = $r['group'];
 

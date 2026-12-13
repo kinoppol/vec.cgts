@@ -447,7 +447,8 @@ function generateTrackToken(PDO $db): ?string {
 if ($method === 'GET' && $id !== '') {
     $db   = getDB();
     // รองรับทั้ง case_id และ track_token (public)
-    $isStaffCheck = !empty($_SESSION['user_id']);
+    // public=1 (หน้าติดตามสถานะ) → ตอบเฉพาะข้อมูลสาธารณะแม้ผู้เปิดล็อกอินอยู่
+    $isStaffCheck = !empty($_SESSION['user_id']) && empty($_GET['public']);
     if (!$isStaffCheck && strlen($id) === 10 && ctype_xdigit($id)) {
         // ค้นหาด้วย track_token
         $stmt = $db->prepare('SELECT c.*, o.name AS assignee_name FROM cases c LEFT JOIN officers o ON o.id = c.assignee_id WHERE c.track_token = ?');
@@ -467,7 +468,7 @@ if ($method === 'GET' && $id !== '') {
     $slaToday  = new DateTime(date('Y-m-d'));
     $row['sla'] = calcSla($row['due_date'], $slaDays, $slaToday, $row['status']);
 
-    $isStaff = !empty($_SESSION['user_id']);
+    $isStaff = $isStaffCheck;
     if (!$isStaff) {
         $emailOk = false;
         $qEmail  = trim($_GET['email'] ?? '');
@@ -540,6 +541,7 @@ if ($method === 'GET' && $id !== '') {
         ]);
     }
 
+    require_case_access($db, require_auth(), (string)$row['id']);
     audit('view_case', $id);
     json_out(buildCase($row, $db));
 }
@@ -578,7 +580,7 @@ if ($method === 'GET') {
             "SELECT p.case_id, 'reviewed', p.reviewed_at FROM case_task_proposals p WHERE p.reviewed_by = ?",
             "SELECT t.case_id, 'task', COALESCE(t.completed_at, t.created_at) FROM case_tasks t WHERE t.completed_by = ?",
             "SELECT a.target_id, 'acted', a.created_at FROM audit_log a
-              WHERE a.user_id = ? AND a.action NOT IN ('view_case','file_download','file_denied','vault_error','ai_chat','ai_form_assist') AND a.target_id IS NOT NULL",
+              WHERE a.user_id = ? AND a.action NOT IN ('view_case','file_download','file_denied','case_denied','vault_error','ai_chat','ai_form_assist') AND a.target_id IS NOT NULL",
         ];
         $hp = [$uid, $uid, $uid, $uid, $uid, $uid];
         if ($oid !== '') {
@@ -607,7 +609,7 @@ if ($method === 'GET') {
         // หัวหน้าธุรการ: เห็นสำนวนที่ยังไม่ได้มอบหมาย + เรื่องที่ดำเนินการเสร็จแล้ว (รอเก็บเรื่อง/เรื่องใหม่)
         // (เรื่องที่ ผอ.สำนักส่งตรงถึง ผอ.กลุ่มแล้ว อาจไม่มี assignee — ไม่ต้องแสดงในคิวเกษียน)
         $where[] = "((c.assignee_id IS NULL AND c.status NOT IN ('assigned','investigating','reporting')) OR c.status = 'closed')";
-    } elseif (in_array($auth['role'], ['officer', 'secretary', 'clerk'], true)) {
+    } elseif ($auth['role'] === 'secretary' || !in_array($auth['role'], CASE_ALL_ROLES, true)) {
         // เจ้าหน้าที่/ธุรการทั่วไป: เห็นสำนวนที่มอบหมายให้ตัวเอง (ในฐานะ clerk ผู้รับผิดชอบ)
         // หรือในฐานะนิติกรผู้ดำเนินการ — แต่เห็นได้เฉพาะเมื่อ clerk กด "เสร็จแล้ว" ในขั้น "มอบหมายนิติกร" (step_key=assign)
         // + เรื่องที่ตัวเองเป็นผู้นำเข้า/ลงทะเบียน (created_by) แม้ยังไม่ได้มอบหมาย
@@ -945,7 +947,7 @@ if ($method === 'PATCH') {
 
     if (!$id) err('ต้องระบุ id');
     // กันเจ้าหน้าที่ที่ไม่เกี่ยวข้องแก้ไข (รวมถึงมอบหมายเรื่องให้ตัวเองเพื่อเปิดไฟล์)
-    if (!case_can_access($db, $auth, (string)$id)) err('ท่านไม่มีสิทธิ์แก้ไขสำนวนนี้', 403);
+    require_case_access($db, $auth, (string)$id, 'ท่านไม่มีสิทธิ์แก้ไขสำนวนนี้');
 
     // SLA เฉพาะเรื่อง {step_key: วัน|null} — null/ว่าง/เท่าค่าระบบ = กลับไปใช้ค่าเริ่มต้น
     if (array_key_exists('sla_override', $body)) {

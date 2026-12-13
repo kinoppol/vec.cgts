@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/_common.php';
-require_auth();
+$auth = require_auth();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') err('Method not allowed', 405);
 
@@ -14,6 +14,7 @@ $stmt = $db->prepare('SELECT cls FROM cases WHERE id = ?');
 $stmt->execute([$caseId]);
 $case = $stmt->fetch();
 if (!$case) err('ไม่พบสำนวน', 404);
+require_case_access($db, $auth, $caseId, 'ท่านไม่มีสิทธิ์แนบไฟล์ในสำนวนนี้');
 if (vault_level($case['cls']) > vault_level($cls)) $cls = $case['cls'];   // ไฟล์ต้องไม่ต่ำกว่าชั้นของสำนวน
 
 

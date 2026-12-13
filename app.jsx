@@ -1652,7 +1652,7 @@ function CircularsPage({ user, openId, onOpened, onChanged, openCase }) {
               {detail.case && (
                 <div className="vcenter between" style={{gap:10,padding:"10px 12px",background:"var(--surface-2)",borderRadius:8}}>
                   <div className="sm">เวียนจากสำนวน <b className="code">{detail.case.id}</b></div>
-                  {openCase && <button className="btn btn-outline btn-sm" onClick={()=>{ setDetail(null); openCase(detail.case.id); }}>
+                  {openCase && detail.case.can_open && <button className="btn btn-outline btn-sm" onClick={()=>{ setDetail(null); openCase(detail.case.id); }}>
                     <Icon name="eye" style={{width:14,height:14}}/> เปิดดูสำนวน</button>}
                 </div>
               )}

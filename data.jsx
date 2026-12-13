@@ -206,7 +206,7 @@ const api = {
   addChannelType:  (name) => apiFetch('/api/lookup.php', { method:'POST', body: JSON.stringify({ category:'channel_type', name }) }),
   addChannelItem:  (name, subCat) => apiFetch('/api/lookup.php', { method:'POST', body: JSON.stringify({ category:'channel_item', name, sub_category: subCat }) }),
   uploadTmpFile:   (file) => { const fd = new FormData(); fd.append('file', file); return apiFetch('/api/upload_tmp.php', { method:'POST', body: fd }); },
-  trackCase:      (id, email='') => apiFetch('/api/cases.php?id=' + encodeURIComponent(id) + (email ? '&email=' + encodeURIComponent(email) : '')),
+  trackCase:      (id, email='') => apiFetch('/api/cases.php?public=1&id=' + encodeURIComponent(id) + (email ? '&email=' + encodeURIComponent(email) : '')),
   getPublicStats: ()             => apiFetch('/api/public_stats.php'),
   listTodos:      ()       => apiFetch('/api/todos.php'),
   createTodo:     (data)  => apiFetch('/api/todos.php', { method:'POST', body: JSON.stringify(data) }),

@@ -42,6 +42,7 @@ function loadTasks(string $cid, PDO $db): array {
 if ($method === 'GET') {
     $cid = trim($_GET['case_id'] ?? '');
     if (!$cid) err('ต้องระบุ case_id', 400);
+    require_case_access($db, $auth, $cid);
     json_out(loadTasks($cid, $db));
 }
 
@@ -80,6 +81,7 @@ if ($method === 'PATCH' && $id > 0) {
     $task->execute([$id]);
     $t = $task->fetch();
     if (!$t) err('ไม่พบงาน', 404);
+    require_case_access($db, $auth, (string)$t['case_id']);
 
     $sets = []; $params = [];
     if (array_key_exists('progress', $body)) { $sets[] = 'progress=?'; $params[] = max(0,min(100,(int)$body['progress'])); }
@@ -99,6 +101,7 @@ if ($method === 'POST' && $action === 'complete' && $id > 0) {
     $task->execute([$id]);
     $t = $task->fetch();
     if (!$t) err('ไม่พบงาน', 404);
+    require_case_access($db, $auth, (string)$t['case_id']);
     if ($t['status'] !== 'in_progress') err('งานนี้ไม่ได้อยู่ระหว่างดำเนินการ', 422);
 
     // mark done

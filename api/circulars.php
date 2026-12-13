@@ -55,6 +55,7 @@ if ($method === 'GET' && $id) {
             $cf = $db->prepare('SELECT id, filename AS n, stored_name AS sn, size_label AS s FROM case_files WHERE case_id = ? ORDER BY id');
             $cf->execute([$case['id']]);
             $case['files'] = $cf->fetchAll();
+            $case['can_open'] = case_can_access($db, $actor, (string)$case['id']);   // รายละเอียดสำนวนเปิดได้เฉพาะผู้เกี่ยวข้อง
             $c['case'] = $case;
         }
     }
@@ -96,6 +97,7 @@ if ($method === 'POST') {
         $cs->execute([$caseId]);
         $case = $cs->fetch();
         if (!$case) err('ไม่พบสำนวน', 404);
+        require_case_access($db, $actor, $caseId);
         // เจ้าหน้าที่/ธุรการ: เวียนได้เฉพาะเรื่องที่ตัวเองเห็น (รับผิดชอบ หรือเป็นผู้นำเข้า) — ตรงกับตัวกรองใน cases.php
         if (in_array($actor['role'], ['officer', 'secretary', 'clerk'], true)) {
             $oid = $db->prepare('SELECT officer_id FROM users WHERE id = ?');

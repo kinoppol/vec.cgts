@@ -57,6 +57,7 @@ $cs = $db->prepare("SELECT * FROM cases WHERE id = ?");
 $cs->execute([$caseId]);
 $case = $cs->fetch();
 if (!$case) err('ไม่พบสำนวน', 404);
+require_case_access($db, $auth, $caseId);
 
 $caseCols = $db->query("SHOW COLUMNS FROM cases")->fetchAll(PDO::FETCH_COLUMN);
 

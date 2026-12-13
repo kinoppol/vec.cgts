@@ -1737,6 +1737,7 @@ function CaseDetail({ cid, cases, officers, back, updateCase, role, currentUser,
   const [memosVersion, setMemosVersion] = useState(0); // bump เพื่อให้แท็บการเกษียน refetch
   const bumpMemos = () => setMemosVersion(v => v + 1);
   const [loading, setLoading] = useState(!c || !(c.events));
+  const [loadErr, setLoadErr] = useState('');
 
   // ดึงข้อเสนอรอพิจารณาของเรื่องนี้ (สำหรับ ผอ.สำนัก อนุมัติ/แก้ไข)
   useEffect(() => {
@@ -1748,12 +1749,19 @@ function CaseDetail({ cid, cases, officers, back, updateCase, role, currentUser,
   useEffect(() => {
     if (!c || !c.events) {
       setLoading(true);
-      api.getCase(cid).then(full => { setC(full); setLoading(false); }).catch(() => setLoading(false));
+      api.getCase(cid).then(full => { setC(full); setLoading(false); }).catch(e => { setLoadErr(e.message); setLoading(false); });
     }
   }, [cid]);
 
   if (loading) return <PageSkeleton stats={false} rows={5}/>;
-  if (!c) return null;
+  if (!c) return (
+    <div className="card card-pad fade-in" style={{maxWidth:560,margin:"40px auto",textAlign:"center"}}>
+      <Icon name="lock" style={{width:34,height:34,color:"var(--ink-3)"}}/>
+      <div style={{fontWeight:600,marginTop:10}}>เปิดสำนวน {cid} ไม่ได้</div>
+      <p className="muted sm" style={{margin:"6px 0 16px"}}>{loadErr || 'ไม่พบสำนวน'}</p>
+      <button className="btn btn-outline btn-sm" onClick={back}><Icon name="chevL" style={{width:15,height:15}}/> ย้อนกลับ</button>
+    </div>
+  );
   const o = officerById(officers, c.assignee);
   const canAssign = role==="officer" || isDirLegal(role) || role==="dir_admin" || role==="admin";
   const isHeadSec = role==="head_secretary";

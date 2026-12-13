@@ -347,6 +347,12 @@ if ($method === 'GET' && !$id) {
               'filter_officer_id' => $filterOfficerId]);
 }
 
+/* กิจกรรมที่ผูกกับสำนวน: จัดการได้เฉพาะผู้เข้าถึงสำนวนนั้น
+   (ผู้รับผิดชอบกิจกรรมจะได้รับแจ้งเตือนของสำนวน = ได้สิทธิ์เข้าถึง จึงต้องกันไม่ให้ผูกให้ตัวเอง) */
+$needCase = function ($cid) use ($db, $auth): void {
+    if (trim((string)$cid) !== '') require_case_access($db, $auth, trim((string)$cid), 'ท่านไม่มีสิทธิ์จัดการกิจกรรมของสำนวนนี้');
+};
+
 /* ====== POST — สร้าง event ====== */
 if ($method === 'POST') {
     $body = json_decode(file_get_contents('php://input'), true) ?? [];
@@ -355,6 +361,7 @@ if ($method === 'POST') {
 
     $validTypes = ['meeting','court','investigation','document','committee'];
     if (!in_array($body['event_type'], $validTypes)) err('event_type ไม่ถูกต้อง', 400);
+    $needCase($body['case_id'] ?? null);
 
     $db->prepare("
         INSERT INTO calendar_events (event_type,title,event_date,start_time,end_time,case_id,officer_id,created_by,note)
@@ -384,6 +391,8 @@ if ($method === 'PATCH' && $id) {
     $ev = $db->prepare("SELECT * FROM calendar_events WHERE id=?");
     $ev->execute([$id]); $e = $ev->fetch();
     if (!$e) err('ไม่พบกิจกรรม', 404);
+    $needCase($e['case_id']);
+    $needCase($body['case_id'] ?? null);
 
     $fields = ['event_type','title','event_date','start_time','end_time','case_id','officer_id','note'];
     $sets = []; $params = [];
@@ -405,9 +414,10 @@ if ($method === 'PATCH' && $id) {
 
 /* ====== DELETE ?id= — ลบ event ====== */
 if ($method === 'DELETE' && $id) {
-    $ev = $db->prepare("SELECT id,title FROM calendar_events WHERE id=?");
+    $ev = $db->prepare("SELECT id,title,case_id FROM calendar_events WHERE id=?");
     $ev->execute([$id]); $e = $ev->fetch();
     if (!$e) err('ไม่พบกิจกรรม', 404);
+    $needCase($e['case_id']);
 
     $db->prepare("DELETE FROM calendar_events WHERE id=?")->execute([$id]);
     audit('cal_delete', (string)$id, $e['title']);
