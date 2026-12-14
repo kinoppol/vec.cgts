@@ -340,6 +340,23 @@ if ($method === 'GET' && !$id) {
         $slaDeadlines = $slaStmt->fetchAll();
     } catch (Throwable) { /* sla_deadline ENUM อาจยังไม่ได้รัน migration */ }
 
+    // บทบาทที่ไม่ได้เห็นทุกสำนวน (ธุรการ · เจ้าหน้าที่ที่ยังไม่ผูกรายชื่อนิติกร): เห็นเฉพาะรายการของสำนวนที่เกี่ยวข้อง
+    // กิจกรรมทั่วไปที่ไม่ผูกสำนวน และกิจกรรมที่ตนสร้าง/รับผิดชอบ ยังเห็นตามเดิม
+    if (!in_array($currentRole, CASE_ALL_ROLES, true)) {
+        $seen = [];
+        $visible = function (array $r) use ($db, $auth, $currentOfficerId, &$seen): bool {
+            $cid = trim((string)($r['case_id'] ?? ''));
+            if ($cid === '') return true;
+            if (isset($r['event_type']) && $r['event_type'] !== 'sla_deadline' && ((int)($r['created_by'] ?? 0) === (int)$auth['id']
+                || ($currentOfficerId && (string)($r['officer_id'] ?? '') === (string)$currentOfficerId))) return true;
+            return $seen[$cid] ??= case_can_access($db, $auth, $cid);
+        };
+        foreach ([&$events, &$dueDates, &$closedCases, &$doneTasks, &$slaDeadlines] as &$list) {
+            $list = array_values(array_filter($list, $visible));
+        }
+        unset($list);
+    }
+
     json_out(['events' => $events, 'due_dates' => $dueDates,
               'closed_cases' => $closedCases, 'done_tasks' => $doneTasks,
               'sla_deadlines' => $slaDeadlines,
